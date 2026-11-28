@@ -542,6 +542,25 @@ W.shards = { 0: 0.66, 2: 0 };
   ok(/follows: 12th-minute \(locked/.test(last()) && /max 2 real bets per side/.test(last()), '/paper says real money is locked on its rule, max 2 per side', last());
   await send('/set side2 0'); await send('/set lateauto 1'); await send('/set daystop 0.15'); await send('/set latelive 0'); await wait(300);
 
+  console.log('\n22. Buy-in time sweep + governor (Brad 11/28 10:52 AM: "all from 1 minute buy in to 14 minute buy in ... once proven then it should test the method with real funds", "it should never stop")');
+  for (const k of Object.keys(W.markets)) if (W.markets[k].status === 'open') delete W.markets[k];
+  { const a = market('KXSOL15M', 5.5, 0.90), b = market('KXETH15M', 5.5, 0.70);
+    await send('/_fasttick'); await wait(4000);
+    settle(a, 'yes'); settle(b, 'yes'); await send('/_lateclosed'); await send('/_swgrade'); await wait(300);
+    await send('/paper'); await wait(400);
+    ok(/m9 \d+·\+\d+\.\d¢/.test(last()), 'minute-9 buy-in: the 90¢ leader is paper-bought and graded', (last().match(/⏱ Buy-in minute tests[^\n]*/) || [''])[0]);
+    ok(/⏱ Hourly buy-in tests: 5m/.test(last()), '/paper lists the hourly buy-in tests too');
+    delete W.markets[a.ticker]; delete W.markets[b.ticker]; }
+  await send('/_govreset'); await send('/_livestat 250 5 250'); await wait(100);
+  { const c0 = msgs().length; await send('/_gov'); await wait(200);
+    ok(msgs().slice(c0).some(m => /BET SIZE UP/.test(m) && /per \$10/.test(m)), 'proven over 200+ real trades (+2%): bets grow to 1 per $10', msgs().slice(c0).join(' | ')); }
+  await send('/_livestat 260 -10 260'); await wait(100);
+  { const c0 = msgs().length; await send('/_gov'); await wait(200);
+    ok(msgs().slice(c0).some(m => /BET SIZE DOWN/.test(m) && /never stops/.test(m)), 'losing over 200+ real trades: smallest bets, never stops', msgs().slice(c0).join(' | ')); }
+  { const c0 = msgs().length; await send('/_weekly'); await wait(200);
+    ok(msgs().slice(c0).some(m => /WEEKLY REVIEW/.test(m) && /goal \$150\/day/.test(m)), 'weekly review report', msgs().slice(c0).join(' | ')); }
+  await send('/_govreset'); await wait(100);
+
   console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.log('TEST CRASH', e); process.exit(1); });

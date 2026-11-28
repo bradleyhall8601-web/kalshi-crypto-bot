@@ -154,6 +154,7 @@ async function saveSettingsNow() {
   if (text.length > 4000) text = '⚙️ BOT SETTINGS (do not unpin)\nZ:' + zlib.deflateRawSync(Buffer.from(JSON.stringify(blob)), { level: 9 }).toString('base64'); // many coins: compress to fit Telegram's 4096 limit
   const zip = () => '⚙️ BOT SETTINGS (do not unpin)\nZ:' + zlib.deflateRawSync(Buffer.from(JSON.stringify(blob)), { level: 9 }).toString('base64');
   if (text.length > 4090) { S.led.auto = (S.led.auto || []).filter(x => !x.done).slice(-20); blob.LED = S.led; text = zip(); }
+  if (text.length > 4090 && blob.PAPERS && blob.PAPERS.late && blob.PAPERS.late.sw) { const late = { ...blob.PAPERS.late }; delete late.sw; blob.PAPERS = { ...blob.PAPERS, late }; text = zip(); if (Date.now() - (S.swRoomLog || 0) > 3600e3) { S.swRoomLog = Date.now(); log('SETTINGS: buy-in sweep totals kept in memory only (no room in the pinned message)'); } } // the new tests must never push out older records or the settings
   // still too big for Telegram (4096): trim the oldest history, never the settings themselves
   if (text.length > 4090) { S.sc.hist = (S.sc.hist || []).slice(-120); blob.SC = S.sc; text = zip(); }
   if (text.length > 4090) { blob.PAPERS = { ...blob.PAPERS, r: (S.paper.r || []).slice(-60), late: lateBlob(10) }; text = zip(); }
@@ -163,6 +164,7 @@ async function saveSettingsNow() {
   if (text.length > 4090) { blob.LANES = Object.fromEntries(Object.entries(S.lanes || {}).map(([k, v]) => [k, { ...v, r: (v.r || []).slice(-6) }])); blob.PAPERS = { ...blob.PAPERS, r: (S.paper.r || []).slice(-50) }; text = zip(); }
   if (text.length > 4090) { delete blob.LRN; blob.SC = { ...S.sc, hist: [] }; text = zip(); } // research results are rebuilt by the next research run (3 min after a restart)
   if (text.length > 4090 && blob.OT && blob.OT.p) { blob.OT = OT.blob(false); text = zip(); if (Date.now() - (S.otRoomLog || 0) > 3600e3) { S.otRoomLog = Date.now(); log('SETTINGS: open weather/sports practice bets kept in memory only (no room)'); } } // records stay; only the open paper bets drop
+  if (Date.now() - (S.sizeLog || 0) > 3600e3 || text.length > 3900) { S.sizeLog = Date.now(); log('SETTINGS SIZE', text.length, 'of 4096'); }
   if (text.length > 4090) { if (Date.now() - (S.bigWarn || 0) > 3600e3) { S.bigWarn = Date.now(); log('SETTINGS TOO BIG', text.length, 'chars — not saved'); say('⚠️ Settings too big to save — tell Claude.').catch(() => {}); } return; }
   if (pinnedId) { const r = await tg('editMessageText', { chat_id: OWNER, message_id: pinnedId, text }); if (r.ok || /not modified/.test(r.error || '')) return; }
   const r = await tg('sendMessage', { chat_id: OWNER, text, disable_notification: true });
@@ -872,7 +874,7 @@ async function manageBids(latest, fast) {
 const paperTot = () => { const r = S.paper.r || []; if (!S.paper.tot) S.paper.tot = { n: r.length, sum: Math.round(r.reduce((a, x) => a + x, 0) * 100) / 100, w: r.filter(x => x > 0).length }; return S.paper.tot; }; // all paper trades since the last reset (the saved list keeps only the latest ~50)
 const paperRec = () => { const t = paperTot(); return { n: t.n, sum: t.sum, w: t.w, avg: t.n ? t.sum / t.n : 0 }; };
 const paperRecent = (k = 50) => { const r = (S.paper.r || []).slice(-k); return r.length ? r.reduce((a, x) => a + x, 0) / r.length : 0; };
-const paperText = () => paperTextMain() + (CFG.LATE === 1 || LATE_VARIANTS.some(x => lateRec(x.k).n) ? `\n${lateLines()}` : '') + `\n${OT.lines()}`;
+const paperText = () => paperTextMain() + (CFG.LATE === 1 || LATE_VARIANTS.some(x => lateRec(x.k).n) ? `\n${lateLines()}\n${swLines()}` : '') + `\n${OT.lines()}`;
 const paperTextMain = () => { const { n, sum, w, avg } = paperRec(), open = (S.paper.pos || []).length, bids = Object.keys(S.paper.bids || {}).length;
   return `📄 PAPER ${CFG.PAPER === 1 ? 'TRADING ON (no real money)' : 'record'}\n🧾 ${n} graded · ${w}W·${n - w}L · ${sum >= 0 ? '+' : '−'}${money(Math.abs(sum))} (${avg >= 0 ? '+' : ''}${(avg * 100).toFixed(1)}¢ per contract)${S.paper.old ? `\n🗂 Before the 40¢ rule: ${S.paper.old.n} trades ${S.paper.old.sum >= 0 ? '+' : '−'}${money(Math.abs(S.paper.old.sum))}` : ''}\n⏳ ${open} open · ${bids} bids waiting\n🎯 Goes live after ${CFG.PAPER_PROVE_N}+ trades averaging +${Math.round(CFG.PAPER_PROVE_EDGE * 100)}¢ or better${n ? ` — now ${Math.max(0, CFG.PAPER_PROVE_N - n)} to go` : ''}`; };
 function paperOpen(o) { S.paper.pos = (S.paper.pos || []).concat([o]).slice(-60); if (S.win[o.ev]) S.win[o.ev].traded = { side: o.side, px: o.px, n: 1, paper: true }; }
@@ -909,15 +911,75 @@ const lateState = () => { const L = (S.paper.late = S.paper.late || {}); L.v = L
   const LV = (L.live = L.live || {}); LV.pos = LV.pos || []; LV.n = LV.n || 0; LV.w = LV.w || 0; LV.sum = LV.sum || 0; LV.cost = LV.cost || 0; // real-money 12th-minute test
   return L; };
 // what goes in the pinned settings: totals + recent results + open positions (the "seen" map stays in memory — it made the save too big for Telegram)
-const lateBlob = (keep = 30) => { const L = lateState(); return { v: Object.fromEntries(LATE_VARIANTS.map(x => { const V = L.v[x.k]; return [x.k, { n: V.n, w: V.w, sum: V.sum, nw: V.nw, cs: V.cs.slice(-4), b: V.b, ...(V.verdict ? { verdict: V.verdict } : {}), ...(V.miss ? { miss: V.miss } : {}), ...(V.xn ? { xn: V.xn, xs: V.xs } : {}), r: x.mem ? [] : V.r.slice(-keep), pos: x.mem ? [] : V.pos.map(o => ({ t: o.t, ev: o.ev, side: o.side, px: o.px, c: o.c, ...(o.f !== undefined ? { f: o.f } : {}), ...(o.rk !== undefined ? { rk: o.rk } : {}) })) }]; })), f: L.f, ...(L.ch ? { ch: L.ch } : {}), ...(L.bn ? { bn: L.bn } : {}), ...(L.arb ? { arb: { day: L.arb.day, n: L.arb.n, best: L.arb.best } } : {}), live: L.live, dA: L.dA || {}, hA: L.hA || {} }; };
+const lateBlob = (keep = 30) => { const L = lateState(); return { v: Object.fromEntries(LATE_VARIANTS.map(x => { const V = L.v[x.k]; return [x.k, { n: V.n, w: V.w, sum: V.sum, nw: V.nw, cs: V.cs.slice(-4), b: V.b, ...(V.verdict ? { verdict: V.verdict } : {}), ...(V.miss ? { miss: V.miss } : {}), ...(V.xn ? { xn: V.xn, xs: V.xs } : {}), r: x.mem ? [] : V.r.slice(-keep), pos: x.mem ? [] : V.pos.map(o => ({ t: o.t, ev: o.ev, side: o.side, px: o.px, c: o.c, ...(o.f !== undefined ? { f: o.f } : {}), ...(o.rk !== undefined ? { rk: o.rk } : {}) })) }]; })), f: L.f, ...(L.ch ? { ch: L.ch } : {}), ...(L.bn ? { bn: L.bn } : {}), ...(L.arb ? { arb: { day: L.arb.day, n: L.arb.n, best: L.arb.best } } : {}), ...(SWEEP.some(x => L.sw && L.sw[x.k] && (L.sw[x.k].n || L.sw[x.k][0])) ? { sw: swBlob() } : {}), ...(L.gv ? { gv: Array.isArray(L.gv) ? L.gv : [L.gv.k, L.gv.n0, L.gv.s0, Math.round(L.gv.c0 * 100) / 100, L.gv.t || 0] } : {}), ...(L.hl ? { hl: L.hl } : {}), ...(L.wk ? { wk: { s: L.wk.s } } : {}), ...(L.wkDay ? { wkDay: L.wkDay } : {}), live: L.live, dA: L.dA || {}, hA: L.hA || {} }; };
 const lateRec = k => { const V = lateState().v[k], n = V.n, sum = V.sum, w = V.w; return { n, sum, w, avg: n ? sum / n : 0 }; };
 const LATE_WINDOWS = 50, LATE_PASS = 0.02; // verdict after 50 graded windows: passes at +2¢/contract or better
 const lateLine = x => { const { n, sum, w, avg } = lateRec(x.k), nw = lateState().v[x.k].nw; return `⏰ ${x.name} test: ${n} trades · ${w}W·${n - w}L · ${sum >= 0 ? '+' : '−'}${money(Math.abs(sum))} (${avg >= 0 ? '+' : ''}${(avg * 100).toFixed(1)}¢/contract) · ${Math.min(nw, LATE_WINDOWS)}/${LATE_WINDOWS} windows`; };
 const liveLine = () => { const LV = lateState().live, on = [lateName(lateChamp()), ...LATE_VARIANTS.filter(x => x.slow && lateState().v[x.k].verdict === 'pass').map(x => x.name)].join(' + '); return `💵 REAL ${on} (all coins): ${CFG.LATE_LIVE === 1 ? 'ON' : LV.stopped ? 'STOPPED' : 'OFF'} · ${LV.n} trades · ${LV.w}W·${LV.n - LV.w}L · ${LV.sum >= 0 ? '+' : '−'}${money(Math.abs(LV.sum))} · ${CFG.LATE_STOP >= 10000 ? 'no loss limit' : `stops at −${money(CFG.LATE_STOP)}`} · ${LV.pos.length} open` + (() => { const D = lateDay(), off = dayOff(), t = (LV.sum || 0) - D.s0; return `\n📅 Today ${t >= 0 ? '+' : '−'}${money(Math.abs(t))} (best +${money(D.pk || 0)})${off === 'lock' ? ' · 🔒 profit locked until midnight' : off === 'loss' ? ' · 🛑 day loss limit hit, back at midnight' : (st => st.length ? ` · stops if ${st.join(' or ')}` : ' · no day limits')([...(CFG.DAY_LOSS_PCT > 0 ? [`down ${money(lateDayLoss())}`] : []), ...(CFG.LOCK_KEEP > 0 ? [`it falls below ${Math.round(CFG.LOCK_KEEP * 100)}% of the day's best once it's up ${money(CFG.LOCK_MIN)}`] : [])])}`; })(); };
+
+// ---------- buy-in time sweep (Brad 11/28 10:52 AM: "testing ideas on paper ... all from 1 minute buy in to 14 minute buy in, all in between as in 1 hour or half hours ... once proven then it should test the method with real funds") ----------
+// 15-min markets: buy the leader at minute 1, 2, … 14 of the window (12 and 12½ already have their own tests); same 80–97¢ band real money uses, so a proven record is one real money can repeat.
+// hourly markets: buy the leader of the strike nearest the price at the hour's open, at 5, 10, 15, 20, 30, 40, 45, 50, 55 minutes in.
+// Paper only: one record each (positions in memory, totals saved). The weekly review gives real money to one that proves itself.
+const SWEEP = [...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14].map(n => ({ k: 'e' + n, name: `minute-${n} buy-in`, kind: 'm15', lo: 15 - n - 0.75, hi: 15 - n })),
+  ...[5, 10, 15, 20, 30, 40, 45, 50, 55].map(n => ({ k: 'q' + n, name: `hourly ${n}-min buy-in`, kind: 'h1', lo: 60 - n - 2, hi: 60 - n }))];
+const swState = () => { const L = lateState(); L.sw = L.sw || {}; return L.sw; };
+const swRec = k => { if (!SWEEP.some(x => x.k === k)) return null; const W = swState(); if (!W[k] || Array.isArray(W[k])) { const a = Array.isArray(W[k]) ? W[k] : []; W[k] = { n: a[0] || 0, w: a[1] || 0, sum: a[2] || 0, nw: a[3] || 0, lw: 0, b: [a[4] || 0, a[5] || 0, a[6] || 0, a[7] || 0], pos: [] }; } return W[k]; };
+const swBlob = () => Object.fromEntries(SWEEP.filter(x => swRec(x.k).n > 0).map(x => { const R = swRec(x.k); return [x.k, [R.n, R.w, R.sum, R.nw, ...R.b]]; })); // compact: the pinned settings must stay under Telegram's 4096
+const SW_SD = 0.3; // per-contract spread of results at these prices (11/27 investigation)
+const swScore = R => R && R.n ? R.sum / R.n - 2 * SW_SD / Math.sqrt(R.n) : -1; // the record minus two "luck" margins: only a real edge stays above 0
+async function sweepEntry(m, mins, kind) {
+  const xs = SWEEP.filter(x => x.kind === kind && mins >= x.lo && mins <= x.hi); if (!xs.length || S.paused || eventPause()) return;
+  const yb = d(m, 'yes_bid'), ya = d(m, 'yes_ask'), na = d(m, 'no_ask'); if (!(ya > 0 && na > 0 && yb >= 0)) return;
+  const mid = (yb + ya) / 2, side = mid >= 0.53 ? 'yes' : mid <= 0.47 ? 'no' : null, px = side === 'yes' ? ya : na; if (!side) return;
+  const L = lateState(), champ = lateChamp(), c = Date.parse(m.close_time);
+  for (const x of xs) { const R = swRec(x.k);
+    if (R.pos.some(o => o.ev === m.event_ticker)) continue;
+    if (px > CFG.LATE_MAX || (kind === 'm15' && px < CFG.LATE_MIN)) { R.pos.push({ ev: m.event_ticker, skip: 1, c }); continue; } // outside the band real money uses
+    R.pos.push({ t: m.ticker, ev: m.event_ticker, side, px, c }); log('SWEEP', x.k, m.ticker, side, px, `${mins.toFixed(1)} min left`);
+    const fail = e => { log('LATE LIVE failed', m.ticker, e.message); return say(buyFailText(x.name, e)); };
+    if (kind === 'm15' && x.k === champ) { if (CFG.LATE_SIDE2) (S.liveCand = S.liveCand || []).push({ m, side, px, name: x.name }); else await lateLive(m, side, px, x.name, lateSize()).catch(fail); }
+    if (kind === 'h1' && L.hl === x.k) await lateLive(m, side, px, x.name).catch(fail); // a proven hourly buy-in time gets real money (weekly review)
+  }
+}
+async function sweepGrade() {
+  const res = {}; let n = 0;
+  for (const x of SWEEP) { const R = swRec(x.k);
+    for (const o of R.pos.filter(o => Date.now() > o.c + 3 * 60e3)) {
+      if (o.skip) { R.pos = R.pos.filter(y => y !== o); continue; }
+      if (res[o.t] === undefined) { try { res[o.t] = String(((await kalshi('GET', `/markets/${o.t}`)).market || {}).result || '').toLowerCase(); } catch (e) { res[o.t] = ''; } }
+      const r = res[o.t]; if (r !== 'yes' && r !== 'no') { if (Date.now() > o.c + 6 * 3600e3) R.pos = R.pos.filter(y => y !== o); continue; }
+      const win = r === o.side ? 1 : 0, pnl = Math.round((win - o.px - 0.07 * o.px * (1 - o.px)) * 100) / 100;
+      R.n += 1; R.w += win; R.sum = Math.round((R.sum + pnl) * 100) / 100; lateB(R, pnl); const wk = Math.round(o.c / 60e3); if (wk !== R.lw) { R.lw = wk; R.nw += 1; } R.pos = R.pos.filter(y => y !== o); n++;
+    } }
+  if (n) log('SWEEP GRADED', n);
+}
+const swLines = () => { const f = R => R.n ? `${R.n}·${R.sum / R.n >= 0 ? '+' : ''}${(R.sum / R.n * 100).toFixed(1)}¢` : '—';
+  return `⏱ Buy-in minute tests (15-min, 80–97¢; trades·¢/contract): ${SWEEP.filter(x => x.kind === 'm15').map(x => `m${x.k.slice(1)} ${f(swRec(x.k))}`).join(' | ')}\n⏱ Hourly buy-in tests: ${SWEEP.filter(x => x.kind === 'h1').map(x => `${x.k.slice(1)}m ${f(swRec(x.k))}`).join(' | ')}${lateState().hl ? `\n💵 Real hourly money also buys: ${lateName(lateState().hl)}` : ''}`; };
+// ---------- the governor (Brad 11/28 10:46–10:52 AM: "make it do that automatically" · "it should never stop") ----------
+// bet size follows the real record since the rule was locked: proven → bigger, losing → smallest bets (never stops). Weekly review on Sundays.
+const govState = () => { const L = lateState(), LV = L.live; if (Array.isArray(L.gv)) { const [k, n0, s0, c0, t] = L.gv; L.gv = { k, n0, s0, c0, t }; } if (!L.gv) L.gv = { k: lateChamp(), n0: LV.n || 0, s0: LV.sum || 0, c0: LV.cost || 0, t: 0 }; return L.gv; };
+const govRec = () => { const G = govState(), LV = lateState().live, n = (LV.n || 0) - G.n0, sum = Math.round(((LV.sum || 0) - G.s0) * 100) / 100, cost = (LV.cost || 0) - G.c0; return { n, sum, cost, roi: cost > 0 ? sum / cost : 0 }; };
+const govTier = () => { const r = govRec(); return r.n >= 500 && r.roi >= 0.02 ? 2 : r.n >= 200 && r.roi >= 0.01 ? 1 : r.n >= 200 && r.roi <= -0.02 ? -1 : 0; };
+const TIER_TXT = { 2: '1 contract per $7 (proven well)', 1: '1 contract per $10 (proven)', 0: 'normal: 1 contract per $10 when the rule is proven, else per $15', '-1': 'smallest bets: 1 contract (losing — never stops, grows back once it recovers)' };
+function govCheck() { const G = govState(), t = govTier(); if (t === (G.t || 0)) return null; const was = G.t || 0; G.t = t; const r = govRec();
+  return `${t > was ? '📈' : '📉'} BET SIZE ${t > was ? 'UP' : 'DOWN'}: real money on "${lateName(G.k)}" is ${r.sum >= 0 ? '+' : '−'}${money(Math.abs(r.sum))} over ${r.n} trades since it was chosen (${(r.roi * 100).toFixed(1)}% of money bet) → ${TIER_TXT[t]}.`; }
+function weeklyReview() { // Sundays 6 PM CT: real money moves to another rule only if it beats the current one beyond luck over hundreds of trades
+  const L = lateState(), G = govState(), cur = lateChamp(), sc = k => swScore(lateRecOf(k)), out = [];
+  const fast = LATE_FAST().map(x => ({ k: x.k, R: lateRecOf(x.k) })).filter(o => o.R && o.R.n >= 300).sort((a, b) => swScore(b.R) - swScore(a.R));
+  const best = fast[0]; let note = `🧠 Keeping real money on "${lateName(cur)}".`;
+  if (best && best.k !== cur && sc(best.k) > sc(cur) + 0.002 && best.R.sum > 0) { L.ch = best.k; lateState().gv = { k: best.k, n0: L.live.n || 0, s0: L.live.sum || 0, c0: L.live.cost || 0, t: 0 }; log('LATE CHAMP weekly', cur, '->', best.k); note = `🔁 Real money moves to "${lateName(best.k)}" (${best.R.n} trades, ${(best.R.sum / best.R.n * 100).toFixed(1)}¢/contract — beats "${lateName(cur)}" beyond luck). Its real record starts fresh.`; }
+  const hb = SWEEP.filter(x => x.kind === 'h1').map(x => ({ k: x.k, R: swRec(x.k) })).filter(o => o.R.n >= 150 && swScore(o.R) > 0).sort((a, b) => swScore(b.R) - swScore(a.R))[0];
+  if ((hb && hb.k) !== L.hl) { const was = L.hl; L.hl = hb ? hb.k : undefined; out.push(hb ? `⏱ Hourly: "${lateName(hb.k)}" proved itself (${hb.R.n} trades, ${(hb.R.sum / hb.R.n * 100).toFixed(1)}¢/contract) → real money buys it too.` : `⏱ Hourly: "${lateName(was)}" no longer proven → back to practice only.`); }
+  const r = govRec(), top = fast.slice(0, 3).map((o, i) => `${i + 1}. ${lateName(o.k)}: ${o.R.n} trades · ${(o.R.sum / o.R.n * 100).toFixed(1)}¢/contract`).join('\n');
+  const em = SWEEP.filter(x => x.kind === 'm15').map(x => ({ x, R: swRec(x.k) })).filter(o => o.R.n >= 30).sort((a, b) => b.R.sum / b.R.n - a.R.sum / a.R.n)[0];
+  const wk = L.wk || {}; const weekPnl = Math.round(((L.live.sum || 0) - (wk.s ?? (L.live.sum || 0))) * 100) / 100; L.wk = { at: Date.now(), s: L.live.sum || 0 };
+  return `📅 WEEKLY REVIEW\n💵 Real 15-min money this week: ${weekPnl >= 0 ? '+' : '−'}${money(Math.abs(weekPnl))} (≈ ${money(Math.abs(weekPnl) / 7)}/day ${weekPnl >= 0 ? 'profit' : 'loss'}) · goal $150/day\n📏 Since "${lateName(G.k)}" was chosen: ${r.n} trades · ${r.sum >= 0 ? '+' : '−'}${money(Math.abs(r.sum))} (${(r.roi * 100).toFixed(1)}% of money bet) · bets: ${TIER_TXT[G.t || 0]}\n${note}\n🏆 Best 15-min rules (300+ trades, by record minus luck):\n${top || 'none with 300+ trades yet'}${em ? `\n⏱ Best buy-in minute so far: ${em.x.name} (${em.R.n} trades · ${(em.R.sum / em.R.n * 100).toFixed(1)}¢/contract)` : ''}${out.length ? '\n' + out.join('\n') : ''}`;
+}
 // self-learning switch (Brad 11/25): real 15-min money follows whichever rule has proven itself best lately; with none proven it follows the best long-run record (lateFallback; money stays on, Brad)
-const LATE_FAST = () => [{ k: 'm12', name: '12th-minute' }, { k: 'm125', name: '12½-minute' }, { k: 'm12b', name: '12th-min · bid 2¢ under' }, { k: 'm12x', name: '12th-min · sell early if it flips' }, ...LATE_FILTERS.map(F => ({ k: F.k, name: F.name, F }))]; // bid / sell-early: real resting bids and real selling built 11/25 evening (Brad: "Do what's needed"); like the others they only get real money after proving themselves
-const lateRecOf = k => { const L = lateState(); return L.v[k] || L.f[k]; };
-const lateWins = k => { const L = lateState(); return L.f[k] ? Math.max(0, L.v.m12.nw - (L.f[k].s0 || 0)) : (L.v[k] ? L.v[k].nw : 0); }; // 15-min windows each rule has been judged on
+const LATE_FAST = () => [...SWEEP.filter(x => x.kind === 'm15'), { k: 'm12', name: '12th-minute' }, { k: 'm125', name: '12½-minute' }, { k: 'm12b', name: '12th-min · bid 2¢ under' }, { k: 'm12x', name: '12th-min · sell early if it flips' }, ...LATE_FILTERS.map(F => ({ k: F.k, name: F.name, F }))]; // bid / sell-early: real resting bids and real selling built 11/25 evening (Brad: "Do what's needed"); like the others they only get real money after proving themselves
+const lateRecOf = k => { const L = lateState(); return L.v[k] || L.f[k] || swRec(k); };
+const lateWins = k => { const L = lateState(); if (swRec(k)) return swRec(k).nw; return L.f[k] ? Math.max(0, L.v.m12.nw - (L.f[k].s0 || 0)) : (L.v[k] ? L.v[k].nw : 0); }; // 15-min windows each rule has been judged on
 // proven = 50 windows AND 50 trades (a picky filter shares the window count: 11/25 10 PM "all filters" had 35 windows but only 22 trades), recent +2¢
 const lateOk = k => { const R = lateRecOf(k), r = lateRecent(R); return lateWins(k) >= LATE_WINDOWS && ((R && R.n) || 0) >= LATE_WINDOWS && r.n >= 20 && r.avg >= LATE_PASS; };
 const lateChamp = () => { const ch = lateState().ch; return LATE_FAST().some(x => x.k === ch) ? ch : 'm12'; };
@@ -938,7 +1000,7 @@ const lateLines = () => LATE_VARIANTS.map(x => `${lateLine(x)} · ${lateState().
 // real money: the 12th-minute strategy on every coin, at the same moment and price the paper test buys (Brad funded $15 on 11/24 after the paper test passed: "go full blown")
 // size grows with the account (1 contract per coin per LATE_PER $); never more than MAX_OPEN_PCT of the money in open positions; reserve kept
 // sizing (Brad 11/25 evening): only once the rule real money follows has PROVEN itself (50+ windows at +2¢): 1 contract per $10 instead of $15, and 2× when the model and a calm market agree, 3× when there's no fresh news either
-function lateSize(f) { if (!lateOk(lateChamp())) return { mult: 1, per: CFG.LATE_PER }; return { mult: 1, per: Math.min(CFG.LATE_PER, 10) }; } // 11/26: no 2×/3× — the 3× bets landed on 55¢/68¢ coin flips (−$1.70, −$2.09) and the real record shows win rate ≈ price, so bigger bets only add risk
+function lateSize(f) { const t = govState().t || 0; if (t === -1) return { mult: 1, per: 1e9 }; if (t === 2) return { mult: 1, per: Math.min(CFG.LATE_PER, 7) }; if (t === 1) return { mult: 1, per: Math.min(CFG.LATE_PER, 10) }; if (!lateOk(lateChamp())) return { mult: 1, per: CFG.LATE_PER }; return { mult: 1, per: Math.min(CFG.LATE_PER, 10) }; } // 11/26: no 2×/3× — the 3× bets landed on 55¢/68¢ coin flips (−$1.70, −$2.09) and the real record shows win rate ≈ price, so bigger bets only add risk
 // real 15-min money sits out what lost (11/24–26, 283 real trades, win rate ≈ price overall): leaders under 60¢ (−4.7¢/contract: a coin flip plus the
 // biggest fee) and US mornings, 6–10 AM CT on US weekdays (−10.8¢: data releases and the stock open flip late leaders). Paper tests still take them.
 const ctHour = () => S.testHour !== undefined ? S.testHour : Number(new Intl.DateTimeFormat('en-US', { timeZone: CFG.TZ, hour: '2-digit', hourCycle: 'h23' }).format(new Date()));
@@ -1245,6 +1307,7 @@ async function lateLadder(markets, now) {
       let best = null; for (const m of ms) { const yb = d(m, 'yes_bid'), ya = d(m, 'yes_ask'); if (!(ya > 0 && yb >= 0)) continue; const gap = Math.abs((yb + ya) / 2 - 0.5); if (!best || gap < best.gap) best = { t: m.ticker, gap }; }
       if (best) { A[ev] = { t: best.t, c: close }; log('LATE anchor', daily ? 'd12' : 'h12', best.t, `${Math.round(mins)} min left`); await saveSettings().catch(() => {}); }
     }
+    if (A[ev] && !daily && mins >= 3 && mins <= 55) { const m = ms.find(x => x.ticker === A[ev].t); if (m) await sweepEntry(m, mins, 'h1').catch(e => log('sweep entry failed', m.ticker, e.message)); }
     if (A[ev] && mins >= 10 && mins <= 12) { /* 2-minute entry window so one late scan or a short pause doesn't miss the hour */ const m = ms.find(x => x.ticker === A[ev].t); if (m) await lateEntry(m, mins, daily ? 'd12' : 'h12'); else log('LATE skip', daily ? 'd12' : 'h12', A[ev].t, 'anchored strike no longer listed'); }
   }
   for (const A of [HA, DA]) for (const [ev, a] of Object.entries(A)) if (now > a.c) delete A[ev]; // an anchor is only needed until its window closes (keeps the saved settings small)
@@ -1266,6 +1329,7 @@ function lateReChamp() { // pick the 15-min rule real money follows; returns the
     : `🧠 SELF-LEARNING SWITCH: real 15-min money now follows "${lateName(next)}" — recent ${pct(next)}/contract over its last ${lateRecent(lateRecOf(next)).n} trades, ${lateWins(next)} windows (was "${lateName(cur)}" at ${pct(cur)}).\n📈 It's proven, so bets grow with the account: 1 contract per $10 (was $${CFG.LATE_PER}).`;
 }
 async function lateGrade() {
+  await sweepGrade().catch(e => log('sweep grade failed', e.message));
   const L = lateState(), parts = [], verdicts = []; let graded = false;
   for (const x of LATE_VARIANTS) {
     const V = L.v[x.k], due = V.pos.filter(o => Date.now() > o.c + 3 * 60e3).sort((a, b) => a.c - b.c), lines = [];
@@ -1302,6 +1366,7 @@ async function lateGrade() {
     if (lines.length) { // Kalshi's own settlement message (🧾 RESULTS) already tells Brad each real win/loss: log only here
       log('LATE LIVE', lines.join(' | ')); log('LATE LIVE RECORD', `n=${LV.n} w=${LV.w} sum=${LV.sum.toFixed(2)}`); graded = true;
       const dl = lateDayCheck(); if (dl) { log('LATE DAY', JSON.stringify(lateDay())); verdicts.push(dl); }
+      const gm = govCheck(); if (gm) verdicts.push(gm);
       if (CFG.LATE_LIVE === 1 && LV.sum - (LV.base || 0) <= -CFG.LATE_STOP) { /* limit counts from when real trading was last switched back on */ CFG.LATE_LIVE = 0; LV.stopped = Date.now(); verdicts.push(`🛑 REAL 12th-minute test STOPPED itself: down ${money(-LV.sum)} (limit ${money(CFG.LATE_STOP)}). No more real buys. /set latelive 1 restarts it.`); }
     } }
   if (graded) { log('LATE RECORD', LATE_VARIANTS.map(x => { const r = lateRec(x.k); return `${x.k} n=${r.n} w=${r.w} sum=${r.sum.toFixed(2)}`; }).join(' | ') + ' || ' + LATE_FILTERS.map(F => { const R = L.f[F.k]; return `${F.k} n=${R.n} w=${R.w} sum=${R.sum.toFixed(2)} win=${lateWins(F.k)}`; }).join(' | ')); // full totals in the log (Telegram log lines are truncated)
@@ -1401,6 +1466,7 @@ async function scan(fast) {
     for (let m of markets) {
       const mins = (new Date(m.close_time).getTime() - now) / 60000;
       if (isFast(series) && CFG.LATE === 1 && mins <= 3.0 && mins >= 2.0) await lateEntry(m, mins, undefined, cond).catch(e => log('late entry failed', m.ticker, e.message));
+      if (isFast(series) && CFG.LATE === 1 && mins <= 14.25 && mins >= 0.25) await sweepEntry(m, mins, 'm15').catch(e => log('sweep entry failed', m.ticker, e.message));
       if (!isFast(series) && CFG.LATE === 1 && m === markets[0]) await lateLadder(markets, now).catch(e => log('late ladder failed', series, e.message));
       if (!inWindow(m, mins)) continue;
       const W0 = S.win[m.event_ticker] || (S.win[m.event_ticker] = { label: label(m.ticker).replace(/ ≥ \$[\d,.]+/, ''), series, close: Date.parse(m.close_time), best: null });
@@ -1790,6 +1856,11 @@ async function onUpdate(u) {
   if (env.BOT_TEST === '1' && t === '/_livereset') { lateState().live = {}; lateState(); return; } // tests: fresh real record
   if (env.BOT_TEST === '1' && t.startsWith('/_livesum ')) { lateState().live.sum = Number(t.split(/\s+/)[1]); return; } // tests: real record total
   if (env.BOT_TEST === '1' && t.startsWith('/_startcash ')) { S.led.startCash = Number(t.split(/\s+/)[1]); return; } // tests: the day's starting money
+  if (env.BOT_TEST === '1' && t.startsWith('/_livestat ')) { const [, n, sum, cost] = t.split(/\s+/).map(Number); Object.assign(lateState().live, { n, sum, cost }); return; } // tests: real record
+  if (env.BOT_TEST === '1' && t === '/_govreset') { delete lateState().gv; govState(); return; }
+  if (env.BOT_TEST === '1' && t === '/_gov') { const x = govCheck(); if (x) await say(x); return; }
+  if (env.BOT_TEST === '1' && t === '/_weekly') { await say(weeklyReview()); return; }
+  if (env.BOT_TEST === '1' && t === '/_swgrade') { await sweepGrade(); return; }
   if (env.BOT_TEST === '1' && t === '/_daycheck') { const x = lateDayCheck(); if (x) await say(x); return; }
   if (env.BOT_TEST === '1' && t === '/_practice') return say(practiceUpdate());
   if (env.BOT_TEST === '1' && /^\/_ready [01]$/.test(t)) { S.settingsReady = t.endsWith('1'); return; } // tests: settings loaded or not
@@ -1805,7 +1876,7 @@ async function onUpdate(u) {
   if (env.BOT_TEST === '1' && /^\/_laterec \w+ /.test(t)) { const [, k, n, sum, ...b] = t.split(/\s+/), R = lateRecOf(k); R.n = +n; R.sum = +sum; R.b = b.map(Number); return; } // tests: set a rule's record
   if (env.BOT_TEST === '1' && /^\/_lateinelig \w+$/.test(t)) { const L = lateState(), k = t.split(' ')[1], R = L.f[k] || L.v[k]; R.b = [25, -2, 10, -1]; return; } // tests: that rule stopped proving itself
   if (env.BOT_TEST === '1' && /^\/_latewindows \d+$/.test(t)) { lateState().v.m12.nw = +t.split(' ')[1]; lateState().v.m12.cs = []; return; } // tests: jump the window count
-  if (env.BOT_TEST === '1' && t === '/_lateclosed') { for (const x of LATE_VARIANTS) for (const o of lateState().v[x.k].pos) o.c = Date.now() - 4 * 60e3; return; } // tests: pretend the test's windows closed // tests: research findings must not leak into later tests
+  if (env.BOT_TEST === '1' && t === '/_lateclosed') { for (const x of LATE_VARIANTS) for (const o of lateState().v[x.k].pos) o.c = Date.now() - 4 * 60e3; for (const x of SWEEP) for (const o of swRec(x.k).pos) o.c = Date.now() - 4 * 60e3; return; } // tests: pretend the test's windows closed // tests: research findings must not leak into later tests
   if (env.BOT_TEST === '1' && t === '/_research') { await runResearch(); return; }
   if (t.startsWith('/research')) return say(S.lastResearch || '🧪 First research run happens ~3 min after start, then every 6 hours.');
   if (t.startsWith('/news')) {
@@ -2041,6 +2112,7 @@ if (env.BOT_TEST !== '1') { // tests drive scans manually
     const st = S.stats; log('HEARTBEAT', JSON.stringify({ fast5m: st.fast.filter(t => Date.now() - t < 5 * 60e3).length, slow5m: st.slow.filter(t => Date.now() - t < 5 * 60e3).length, skipped: st.skipped, lastError: S.lastError,
       cash: acctCache ? acctCache.v.cash : null, open: acctCache ? acctCache.v.exposure : null, day: { w: S.led.w, l: S.led.l, pnl: S.led.pnl, auto: S.led.autoPnl, trades: S.led.n }, safe: !!S.led.safe,
       lanes: Object.fromEntries(Object.entries(S.lanes || {}).filter(([, L]) => (L.r || []).length).map(([k, L]) => [k, `${L.r.filter(x => x > 0).length}-${L.r.filter(x => x <= 0).length}${L.bar ? ' +' + Math.round(L.bar * 100) + 'c' : ''}${Date.now() < (L.bench || 0) ? ' BENCH' : ''}`])) }));
+    { const now = Date.now(), dow = new Date(now).toLocaleString('en-US', { timeZone: 'America/Chicago', weekday: 'short' }), k = String(startOfTodayCT()); if (env.BOT_TEST !== '1' && CFG.LATE === 1 && dow === 'Sun' && ctHourOf(now) >= 18 && lateState().wkDay !== k) { lateState().wkDay = k; say(weeklyReview()).then(() => saveSettings()).catch(e => log('WEEKLY failed', e.message)); } }
     if (CFG.CLEAN === 1) { const h = ctHourOf(Date.now()), k = String(startOfTodayCT()) + '-' + h; if (h % 3 === 0 && h !== 0 && new Date().getUTCMinutes() < 10 && S.pracKey !== k) { S.pracKey = k; say(practiceUpdate()).catch(e => log('UPDATE failed', e.message)); } } // 3, 6, 9 AM, 12, 3, 6, 9 PM CT (midnight has the daily report)
     if (CFG.AUTO_FAST === 1 && !S.paused && st.fast.filter(t => Date.now() - t < 5 * 60e3).length < 10 && Date.now() - (S.lastStallAlert || 0) > 30 * 60e3) { S.lastStallAlert = Date.now(); say('⚠️ 15-min scanning is falling behind (fewer than 10 checks in 5 min). Investigating automatically; last error: ' + (S.lastError || 'none')); }
   }, 5 * 60e3);
