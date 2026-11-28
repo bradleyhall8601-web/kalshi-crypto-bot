@@ -469,9 +469,17 @@ W.shards = { 0: 0.66, 2: 0 };
   await send('/_fasttick'); await wait(4000);
   ok(W.orders.slice(r17b).some(o => o.ticker === nd.ticker), 'a new day: real buys back on');
   delete W.markets[nd.ticker];
+  await send('/_startcash 10');   await send('/set daystop 0.15'); await wait(200); // default is 50% since 11/28; this checks the stop itself at 15%
   const dl1 = msgs().length; await send('/_livesum ' + (2.5 - 1.5)); await send('/_daycheck'); await send('/_livesum ' + (2.5 - 3)); await send('/_daycheck'); await wait(200);
   const ls = msgs().slice(dl1).filter(m => /DAY LOSS LIMIT/.test(m));
   ok(ls.length === 1 && /down \$3\.00 today \(limit \$2\.\d\d, 15% of the day's starting money\)/.test(ls[0]), 'down over 15% of the day\'s starting money (at least $2) → stops until midnight; −$1.50 did not', ls.join(' | ') || msgs().slice(dl1).join(' | '));
+  { const r = W.orders.length, m = market('KXETH15M', 2.9, 0.85); await send('/_fasttick'); await wait(4000);
+    ok(!W.orders.slice(r).some(o => o.ticker === m.ticker), 'day loss limit hit: no real buy'); delete W.markets[m.ticker]; }
+  await send('/_livesum ' + (2.5 - 1.5)); await send('/set daystop 0.5'); await wait(200); // day at −$1.50, inside any limit (min $2) // Brad 11/28 8:26 AM: "50% loss stop, it shall continue"
+  { const r = W.orders.length, m = market('KXETH15M', 2.9, 0.85); await send('/_fasttick'); await wait(4000);
+    ok(W.orders.slice(r).some(o => o.ticker === m.ticker), 'raising the stop to 50% (day now inside it) releases today: real buys back on'); delete W.markets[m.ticker]; }
+  { const d = msgs().length; await send('/_livesum ' + (2.5 - 40)); await send('/_daycheck'); await wait(200);
+    ok(msgs().slice(d).filter(m => /DAY LOSS LIMIT/.test(m) && /50% of the day's starting money/.test(m)).length === 1, 'past the new 50% limit: stops again, once', msgs().slice(d).join(' | ')); }
   await send('/_ctclock off'); await wait(200);
 
   console.log('\n18. Clean Telegram (Brad 11/27 9:51 PM: "make sure the Telegram is reporting properly and clean")');
