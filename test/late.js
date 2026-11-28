@@ -30,7 +30,7 @@ W.shards = { 0: 0.66, 2: 0 };
 (async () => {
   const { post } = start({}); await wait(800);
   const send = t => post({ message: { chat: { id: 42 }, text: t } });
-  const o0 = W.orders.length, hist0 = (pinned().SC || {}).hist || [];
+  const o0 = W.orders.length; await send('/_schist'); await wait(150); const hist0 = Number((last().match(/SCHIST (\d+)/) || [])[1]);
 
   console.log('\n1. Buys whichever side is winning at the 12th minute');
   const early = market('KXETH15M', 9, 0.80);          // 9 min left: too early for this test
@@ -67,7 +67,8 @@ W.shards = { 0: 0.66, 2: 0 };
   ok(/❌ SOL 15-min NO @ 86¢ −\$0\.87/.test(res), 'loser graded: −86¢ less the taker fee', res);
   ok(/12th-minute test: 2 trades · 1W·1L · −\$0\.69/.test(res) && !/10th-minute/.test(res), 'the 12th-minute test keeps its own record (no 10th-minute line)', res);
   ok((pinned().PAPERS.r || []).length === 2, 'main paper record untouched (go-live proof unaffected)');
-  ok(((pinned().SC || {}).hist || []).length === hist0.length, 'calibration history untouched');
+  await send('/_schist'); await wait(150);
+  ok(Number((last().match(/SCHIST (\d+)/) || [])[1]) === hist0, 'calibration history untouched (in memory; the pinned copy may be trimmed for room)', last());
   await send('/paper'); await wait(300);
   ok(/⏰ 12th-minute test: 2 trades/.test(last()) && !/10th-minute/.test(last()), '/paper shows the 12th-minute record', last());
 
@@ -550,6 +551,8 @@ W.shards = { 0: 0.66, 2: 0 };
     await send('/paper'); await wait(400);
     ok(/m9 \d+·\+\d+\.\d¢/.test(last()), 'minute-9 buy-in: the 90¢ leader is paper-bought and graded', (last().match(/⏱ Buy-in minute tests[^\n]*/) || [''])[0]);
     ok(/⏱ Hourly buy-in tests: 5m/.test(last()), '/paper lists the hourly buy-in tests too');
+    await send('/_lateblob'); await wait(200);
+    ok(/LATEBLOB full:true trimmed:false last:false/.test(last()), 'settings trimming keeps the sweep totals out once dropped (11/28 1:48 PM: TOO BIG)', last());
     delete W.markets[a.ticker]; delete W.markets[b.ticker]; }
   await send('/_govreset'); await send('/_livestat 250 5 250'); await wait(100);
   { const c0 = msgs().length; await send('/_gov'); await wait(200);
