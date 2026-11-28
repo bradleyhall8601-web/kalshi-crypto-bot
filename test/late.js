@@ -530,6 +530,18 @@ W.shards = { 0: 0.66, 2: 0 };
   ok(msgs().length === c20c && W.pinned === pin20, '…sends no Telegram and does not overwrite the saved settings', msgs().slice(c20c).join(' || '));
   delete W.markets[nc.ticker]; await send('/_unstandby'); await send('/set daystop 0.15'); await send('/set latelive 0'); await wait(300);
 
+  console.log('\n21. Locked rule + max 2 real bets per side (Brad 11/28 9:29 AM: "do what you think and know best")');
+  for (const k of Object.keys(W.markets)) if (W.markets[k].status === 'open') delete W.markets[k];
+  await send('/_livereset'); await send('/_champ m12'); await send('/set latelive 1'); await send('/set daystop 0'); await send('/set side2 1'); await send('/set lateauto 0'); await wait(300);
+  { const r = W.orders.length, a = market('KXSOL15M', 2.9, 0.85), b = market('KXETH15M', 2.9, 0.90), c = market('KXXRP15M', 2.9, 0.88);
+    await send('/_fasttick'); await wait(6000);
+    const got = W.orders.slice(r).map(o => o.ticker);
+    ok(got.length === 2 && got.includes(b.ticker) && got.includes(c.ticker) && !got.includes(a.ticker), 'three coins on the same side: only the 2 priced highest get real money', JSON.stringify(got));
+    for (const m of [a, b, c]) delete W.markets[m.ticker]; }
+  await send('/paper'); await wait(400);
+  ok(/follows: 12th-minute \(locked/.test(last()) && /max 2 real bets per side/.test(last()), '/paper says real money is locked on its rule, max 2 per side', last());
+  await send('/set side2 0'); await send('/set lateauto 1'); await send('/set daystop 0.15'); await send('/set latelive 0'); await wait(300);
+
   console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.log('TEST CRASH', e); process.exit(1); });

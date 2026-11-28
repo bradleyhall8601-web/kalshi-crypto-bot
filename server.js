@@ -63,6 +63,7 @@ const CFG = {
   MAKER_TTL_MIN: 5,  // re-check / re-post a resting bid at least this often
   KELLY: env.BOT_TEST === '1' ? 0 : 0.5,
   PAPER: 0,          // paper trading: score every trade the bot would make, spend nothing, until the record proves a profit
+  LATE_AUTO: env.BOT_TEST === '1' ? 1 : 0, LATE_SIDE2: env.BOT_TEST === '1' ? 0 : 1, // Brad 11/28 9:29 AM ("do what you think and know best"): real money locked on one rule (no hourly switching), never more than 2 real bets on the same side in a window
   CLEAN: env.BOT_TEST === '1' ? 0 : 1, // Brad 11/27 9:51 PM "make sure the Telegram is reporting properly and clean": 1 = real money + alerts only, practice/test updates in one 📄 message every 3 h (was ~15 messages an hour); 0 = everything. Tests default to 0 (they check the practice messages)
   QUIET: 1, // Telegram: 1 = only what matters (news only when it pauses trading, window recap only when the main strategy acted); 0 = everything
   OTHER: 1, OT_LIVE: 1, OT_GOAL: 10, // weather + sports practice bets (Brad 11/26 8:30 PM: "place bets on sports, crypto, weather ASWELL", chose practice first; 8:43 PM: "Profit 10$ then go to REAL FUNDS")
@@ -112,6 +113,8 @@ const SETTINGS = {
   maker:    { key: 'MAKER', desc: 'limit bids instead of paying the ask (1 = on, 0 = off)', min: 0, max: 1 },
   makeredge:{ key: 'MAKER_EDGE', desc: 'edge needed for a limit bid (0.02 = 2¢)', min: 0, max: 0.2 },
   paper:    { key: 'PAPER', desc: 'paper trading (1 = practice only, no real money; 0 = real)', min: 0, max: 1 },
+  lateauto: { key: 'LATE_AUTO', desc: 'real 15-min money: 1 = switches by itself to whichever rule proved best lately; 0 = stays on the chosen rule (practice still tests every rule)', min: 0, max: 1 },
+  side2:    { key: 'LATE_SIDE2', desc: 'real 15-min money: 1 = at most 2 real bets on the same side (up or down) in one window, the 2 priced highest; 0 = no limit', min: 0, max: 1 },
   clean:    { key: 'CLEAN', desc: 'Telegram: 1 = real money and alerts only, practice/test updates in one message every 3 h (details any time: /paper, /status); 0 = every practice message', min: 0, max: 1 },
   quiet:    { key: 'QUIET', desc: 'Telegram: 1 = only what matters (news that pauses trading, recaps with a trade), 0 = every headline and every window recap', min: 0, max: 1 },
   late:     { key: 'LATE', desc: '12th-minute / last-12-min tests (15-min, hourly, daily): buy whichever side is winning, each with its own record: 1 on, 0 off', min: 0, max: 1 },
@@ -145,7 +148,7 @@ let saveChain = Promise.resolve();
 function saveSettings() { saveChain = saveChain.then(saveSettingsNow, saveSettingsNow); return saveChain; }
 async function saveSettingsNow() {
   if (!OWNER || !S.settingsReady || S.standby) return; // never overwrite saved records with defaults, or from a copy that has been replaced
-  const blob = {}; for (const x of Object.values(SETTINGS)) blob[x.key] = CFG[x.key]; blob.SERIES = CFG.SERIES; blob.manualLock = S.manualLock; blob.paused = S.paused; blob.v = 25; blob.OWNER = { id: BOOT.id, at: BOOT.at }; blob.REST = S.rest; blob.PAPERS = { r: S.paper.r, tot: S.paper.tot, pos: S.paper.pos, bids: S.paper.bids, since: S.paper.since, old: S.paper.old, late: lateBlob() }; blob.LANES = S.lanes; blob.CALFIT = S.cal; blob.SC = S.sc; blob.LED = S.led; blob.SETL = S.setlTs; blob.LRN = S.learn; blob.NPS = (S.pauseStories || []).slice(-30); blob.OT = OT.blob(); // stories already paused for survive restarts; weather/sports practice records
+  const blob = {}; for (const x of Object.values(SETTINGS)) blob[x.key] = CFG[x.key]; blob.SERIES = CFG.SERIES; blob.manualLock = S.manualLock; blob.paused = S.paused; blob.v = 26; blob.OWNER = { id: BOOT.id, at: BOOT.at }; blob.REST = S.rest; blob.PAPERS = { r: S.paper.r, tot: S.paper.tot, pos: S.paper.pos, bids: S.paper.bids, since: S.paper.since, old: S.paper.old, late: lateBlob() }; blob.LANES = S.lanes; blob.CALFIT = S.cal; blob.SC = S.sc; blob.LED = S.led; blob.SETL = S.setlTs; blob.LRN = S.learn; blob.NPS = (S.pauseStories || []).slice(-30); blob.OT = OT.blob(); // stories already paused for survive restarts; weather/sports practice records
   let text = '⚙️ BOT SETTINGS (do not unpin)\n' + JSON.stringify(blob);
   if (text.length > 4000) { S.sc.open = S.sc.open.slice(-8); blob.SC = S.sc; text = '⚙️ BOT SETTINGS (do not unpin)\n' + JSON.stringify(blob); }
   if (text.length > 4000) text = '⚙️ BOT SETTINGS (do not unpin)\nZ:' + zlib.deflateRawSync(Buffer.from(JSON.stringify(blob)), { level: 9 }).toString('base64'); // many coins: compress to fit Telegram's 4096 limit
@@ -212,6 +215,7 @@ async function loadSettings() {
     if (blob.CALFIT && typeof blob.CALFIT === "object") S.cal = blob.CALFIT;
     if (blob.LED && typeof blob.LED.spent === 'number') S.led = { ...newLed(blob.LED.day), ...blob.LED };
     if (!(blob.v >= 17) && env.BOT_TEST !== '1' && S.led && String(S.led.day) === '1795586400' && S.led.w >= 4) { S.led.w -= 4; S.led.pnl = Math.round((S.led.pnl - 1.09) * 100) / 100; log('LED FIX', 'removed the 12:45 PM CT results counted twice on 11/25 (4W, +$1.09)'); setTimeout(saveSettings, 3000); } // v17: one-time correction of today's tally
+    if (!(blob.v >= 26) && env.BOT_TEST !== '1') { CFG.LATE_AUTO = 0; CFG.LATE_SIDE2 = 1; setTimeout(() => { lateState().ch = 'calm'; saveSettings(); say(`🔐 REAL MONEY LOCKED ON ONE RULE (your call 11/28 9:29 AM: "do what you think and know best")\n🧠 Real 15-min money now stays on "12th-min · calm market" — the best long-run record (+$${lateRecOf('calm').sum.toFixed(2)} over ${lateRecOf('calm').n} practice trades). No more switching every hour after a lucky streak (11 switches since midnight).\n🛡️ Never more than 2 real bets on the same side in one window (the 2 priced highest) — 7:00 AM put 3 on "up" and lost all 3 (−$8.27).\n🧪 Practice keeps testing every rule; I'll review weekly. /set lateauto 1 brings back switching, /set side2 0 removes the 2-per-side limit.\n🛑 Kept: day stop at 50%, 80–97¢ prices, 1 contract per $10–15.`); }, 12000); } // v26
     if (!(blob.v >= 25) && env.BOT_TEST !== '1') { CFG.DAY_LOSS_PCT = 0.5; setTimeout(() => { saveSettings(); say(`🛑➡️ DAY LOSS STOP now 50% (your call 11/28 8:26 AM: "it shall continue")\n✅ Real 15-min buys are back on today — they stop until midnight only if the day's real result falls to −${money(lateDayLoss())} (half of the day's starting money).\n${liveLine()}`); }, 9000); } // v25
     if (!(blob.v >= 24) && env.BOT_TEST !== '1') { CFG.LOCK_KEEP = 0; setTimeout(() => { saveSettings(); say(`🔥 PROFIT LOCK OFF (your call 11/27 8:48 PM: "CONSTANT FIRE OFF WHEN READY")\n✅ Real 15-min buys fire every window a rule says is ready — no more stopping after a good day gives some back.\n🛑 Kept: the day-loss stop (−15% of the day's starting money, at least $2) so one bad night can't drain the wallet. /set daystop 0 turns that off too.\n📈 Bets still grow with the wallet: 1 contract per $10 while the rule is proven. /set lockkeep 0.5 brings the lock back.`); }, 9000); } // v24
     if (!(blob.v >= 23) && env.BOT_TEST !== '1' && S.led && String(S.led.day) === '1795759200' && S.led.l >= 1) { S.led.pnl = Math.round((S.led.pnl + 10.45) * 100) / 100; S.led.l -= 1; S.led.worst = Math.max(S.led.worst, -1.85); log('LED FIX', 'removed the false NEAR 9:30 AM CT −$10.45 (v22 missed it: the day had recovered past −$10)'); setTimeout(saveSettings, 3000); }
@@ -919,7 +923,7 @@ const lateOk = k => { const R = lateRecOf(k), r = lateRecent(R); return lateWins
 const lateChamp = () => { const ch = lateState().ch; return LATE_FAST().some(x => x.k === ch) ? ch : 'm12'; };
 const lateName = k => (LATE_FAST().find(x => x.k === k) || LATE_VARIANTS.find(x => x.k === k) || { name: k }).name;
 const fLine = F => { const R = lateState().f[F.k], avg = R.n ? R.sum / R.n : 0, rc = lateRecent(R); return `🔎 ${F.name}: ${R.n} trades · ${R.w}W·${R.n - R.w}L · ${R.sum >= 0 ? '+' : '−'}${money(Math.abs(R.sum))} (${avg >= 0 ? '+' : ''}${(avg * 100).toFixed(1)}¢/contract) · ${Math.min(lateWins(F.k), LATE_WINDOWS)}/${LATE_WINDOWS} windows${rc.n ? ` · recent ${(rc.avg * 100).toFixed(1)}¢` : ''}`; };
-const champLine = () => `🧠 Real 15-min money follows: ${lateName(lateChamp())} (switches by itself to any rule that beats it after ${LATE_WINDOWS} windows at +${Math.round(LATE_PASS * 100)}¢ or better)`;
+const champLine = () => !CFG.LATE_AUTO ? `🧠 Real 15-min money follows: ${lateName(lateChamp())} (locked — practice still tests every rule; /set lateauto 1 brings back switching)${CFG.LATE_SIDE2 ? ' · max 2 real bets per side each window' : ''}` : `🧠 Real 15-min money follows: ${lateName(lateChamp())} (switches by itself to any rule that beats it after ${LATE_WINDOWS} windows at +${Math.round(LATE_PASS * 100)}¢ or better)`;
 const arbLine = () => { const A = lateState().arb; return `🆓 Free-money scanner today: ${A && A.day === String(startOfTodayCT()) && A.n ? `${A.n} gap${A.n > 1 ? 's' : ''} seen (best +${(A.best * 100).toFixed(1)}¢ guaranteed)` : 'no gaps seen yet'} — watching only, no money`; };
 function practiceUpdate() { // Brad 11/27 9:51 PM: a clean Telegram — practice and test news in one message every 3 h instead of ~15 an hour
   const f = v => `${v >= 0 ? '+' : '−'}${money(Math.abs(v))}`, c = v => `${v >= 0 ? '+' : ''}${(v * 100).toFixed(1)}¢`;
@@ -1093,10 +1097,10 @@ async function lateEntry(m, mins, k, cond) {
     log('LATE', x.k, m.ticker, side, px, `${mins.toFixed(1)} min left`, o.f !== undefined ? `filters ${o.f & 1 ? 'M' : '-'}${o.f & 2 ? 'C' : '-'}${o.f & 4 ? 'N' : '-'}` : '');
     const fail = e => { log('LATE LIVE failed', m.ticker, e.message); return say(buyFailText(x.name, e)); };
     if (x.slow) { if (V.verdict === 'pass') await lateLive(m, side, px, x.name).catch(fail); } // hourly/daily: real money once their own test passed
-    else if (x.k === champ) await lateLive(m, side, px, x.name, lateSize(o.f)).catch(fail); // the 15-min rule real money follows right now
+    else if (x.k === champ) { if (CFG.LATE_SIDE2) (S.liveCand = S.liveCand || []).push({ m, side, px, name: x.name, f: o.f }); else await lateLive(m, side, px, x.name, lateSize(o.f)).catch(fail); } // the 15-min rule real money follows right now
     else if (x.k === 'm12' && champ === 'm12x') await lateLive(m, side, px, lateName('m12x'), { ...lateSize(o.f), exit: true }).catch(fail); // same buy, then sold early if it flips (lateExitCheck)
     else if (x.k === 'm12' && champ === 'm12b') await lateBidLive(m, side, px, lateName('m12b'), lateSize(o.f)).catch(fail); // a real bid 2¢ under instead of paying the ask
-    else if (x.k === 'm12' && CF && (o.f & CF.need) === CF.need) { if (CF.cap) (S.liveCand = S.liveCand || []).push({ m, side, px, name: CF.name, f: o.f }); else await lateLive(m, side, px, CF.name, lateSize(o.f)).catch(fail); } // a filter rule leads: buy only what it would
+    else if (x.k === 'm12' && CF && (o.f & CF.need) === CF.need) { if (CF.cap || CFG.LATE_SIDE2) (S.liveCand = S.liveCand || []).push({ m, side, px, name: CF.name, f: o.f }); else await lateLive(m, side, px, CF.name, lateSize(o.f)).catch(fail); } // a filter rule leads: buy only what it would
   }
   await saveSettings().catch(() => {});
 }
@@ -1249,6 +1253,7 @@ async function lateLadder(markets, now) {
 // which has the worst one (11/27 10 PM: 12th-minute −$16.58 over 1,805 trades vs max-2-per-side +$13.97/551, calm +$18.31/974, 12½-minute +$11.00/834). Brad 11/27 10:50 PM: "Do what you think is best to gain"
 const lateFallback = () => { const c = LATE_FAST().map(x => ({ k: x.k, R: lateRecOf(x.k) })).filter(o => o.R && o.R.n >= 200 && o.R.sum > 0 && lateRecent(o.R).avg >= 0).sort((a, b) => b.R.sum / b.R.n - a.R.sum / a.R.n); return c.length ? c[0].k : 'm12'; };
 function lateReChamp() { // pick the 15-min rule real money follows; returns the Telegram note when it changes
+  if (!CFG.LATE_AUTO) return null; // locked on the chosen rule (Brad 11/28 9:29 AM)
   const L = lateState(), cur = lateChamp(), pct = k => `${(lateRecent(lateRecOf(k)).avg * 100).toFixed(1)}¢`;
   const ok = LATE_FAST().filter(x => lateOk(x.k)).sort((p, q) => lateRecent(lateRecOf(q.k)).avg - lateRecent(lateRecOf(p.k)).avg), best = ok[0];
   let next = cur;
