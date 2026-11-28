@@ -149,6 +149,8 @@ function saveSettings() { saveChain = saveChain.then(saveSettingsNow, saveSettin
 async function saveSettingsNow() {
   if (!OWNER || !S.settingsReady || S.standby) return; // never overwrite saved records with defaults, or from a copy that has been replaced
   const blob = {}; for (const x of Object.values(SETTINGS)) blob[x.key] = CFG[x.key]; blob.SERIES = CFG.SERIES; blob.manualLock = S.manualLock; blob.paused = S.paused; blob.v = 26; blob.OWNER = { id: BOOT.id, at: BOOT.at }; blob.REST = S.rest; blob.PAPERS = { r: S.paper.r, tot: S.paper.tot, pos: S.paper.pos, bids: S.paper.bids, since: S.paper.since, old: S.paper.old, late: lateBlob() }; blob.LANES = S.lanes; blob.CALFIT = S.cal; blob.SC = S.sc; blob.LED = S.led; blob.SETL = S.setlTs; blob.LRN = S.learn; blob.NPS = (S.pauseStories || []).slice(-30); blob.OT = OT.blob(); // stories already paused for survive restarts; weather/sports practice records
+  if (DB.on && DB.loaded) { const late = (blob.PAPERS && blob.PAPERS.late) || {}; dbQueue({ sw: late.sw || null, otp: (blob.OT && blob.OT.p) || [], schist: (S.sc && S.sc.hist) || [], lrn: blob.LRN || null });
+    if (dbHealthy()) { const l2 = { ...late }; delete l2.sw; blob.PAPERS = { ...blob.PAPERS, late: l2 }; if (blob.OT && blob.OT.p) blob.OT = OT.blob(false); if (blob.SC) blob.SC = { ...blob.SC, hist: [] }; delete blob.LRN; blob.DBX = 1; } } // that history lives in Neon (dbLoad fills it back)
   let text = '⚙️ BOT SETTINGS (do not unpin)\n' + JSON.stringify(blob);
   if (text.length > 4000) { S.sc.open = S.sc.open.slice(-8); blob.SC = S.sc; text = '⚙️ BOT SETTINGS (do not unpin)\n' + JSON.stringify(blob); }
   if (text.length > 4000) text = '⚙️ BOT SETTINGS (do not unpin)\nZ:' + zlib.deflateRawSync(Buffer.from(JSON.stringify(blob)), { level: 9 }).toString('base64'); // many coins: compress to fit Telegram's 4096 limit
@@ -233,7 +235,7 @@ async function loadSettings() {
     if (S.led.fastOff) { S.led.fastOff = false; S.led.safe = true; setTimeout(() => { saveSettings(); say('🛡 Loss stop switched to SAFE MODE: trading again now — 1 contract at a time, only 5¢+ edges, no always-in. Back to normal size at midnight CT.'); }, 3000); }
     S.manualLock = !!blob.manualLock; S.paused = !!blob.paused; pinnedId = pm.message_id;
     log('settings loaded', JSON.stringify(blob));
-    const was = S.settingsWarned; S.settingsReady = true; if (was) { S.settingsWarned = 0; say('✅ Saved settings loaded — real bets back on.'); setTimeout(() => saveSettings().catch(() => {}), 500); } // mark this copy as the active one
+    const was = S.settingsWarned; S.settingsReady = true; if (was) { S.settingsWarned = 0; say('✅ Saved settings loaded — real bets back on.'); dbLoad().catch(() => {}); setTimeout(() => saveSettings().catch(() => {}), 500); } // mark this copy as the active one
   } catch (e) { log('settings parse error', e.message); return settingsRetry('the saved settings could not be read'); }
 }
 let scanTimer = null;
@@ -317,6 +319,36 @@ const d = (o, k) => {
 // used to run on code defaults — model bids on real money, 60¢ floor — and then pin a fresh settings message), and a copy stands down once a newer copy
 // has started (Render keeps the old copy running ~60 s after a deploy goes live; both traded and messaged)
 const BOOT = { id: crypto.randomUUID().slice(0, 8), at: Date.now() };
+// ---------- durable history store (Brad 11/28 2:41 PM: "Yes neon") ----------
+// Neon Postgres (free plan) over HTTPS, the same request the official @neondatabase/serverless driver makes (no new dependency; Render runs no npm install).
+// Holds only HISTORY the pinned Telegram message has no room for: buy-in test totals, open weather/sports practice bets, calibration history, research results.
+// Settings, the live record, real positions and the one-active-copy lease stay in the pinned message. If Neon is down, everything works exactly as before.
+const DB_URL = env.BOT_TEST === '1' ? '' : String(env.DATABASE_URL || '').trim();
+const DB = { on: !!DB_URL || (env.BOT_TEST === '1' && env.FAKE_DB === '1'), fake: env.BOT_TEST === '1' && env.FAKE_DB === '1' ? new Map() : null, fail: false, loaded: false, okAt: 0, wroteAt: 0, pending: null, timer: null, errLog: 0, okLog: 0 };
+const DB_EVERY = env.BOT_TEST === '1' ? 2000 : 30 * 60e3; // write at most every 30 min: the free plan's 100 compute-hours/month allow about 3× this
+async function dbq(query, params = []) { // returns rows (array mode, raw text values)
+  const u = new URL(DB_URL.replace(/^postgres(ql)?:/i, 'https:'));
+  const r = await fetch(`https://api.${u.hostname.replace(/^[^.]+\./, '')}/sql`, { method: 'POST', signal: AbortSignal.timeout(15000), headers: { 'Neon-Connection-String': DB_URL, 'Neon-Raw-Text-Output': 'true', 'Neon-Array-Mode': 'true', 'Content-Type': 'application/json' }, body: JSON.stringify({ query, params: params.map(String) }) });
+  if (!r.ok) throw new Error(`database HTTP ${r.status}`); // never log the reply or the connection string
+  return (await r.json()).rows || [];
+}
+async function dbGet(k) { if (DB.fail) throw new Error('database down (test)'); if (DB.fake) return DB.fake.has(k) ? JSON.parse(DB.fake.get(k)) : null; const rows = await dbq('select v::text from bot_state where k = $1', [k]); return rows.length ? JSON.parse(rows[0][0]) : null; }
+async function dbPut(k, v) { if (DB.fail) throw new Error('database down (test)'); const t = JSON.stringify(v); if (DB.fake) { DB.fake.set(k, t); return; } await dbq('insert into bot_state (k, v, at) values ($1, $2::jsonb, now()) on conflict (k) do update set v = excluded.v, at = now()', [k, t]); }
+const dbHealthy = () => DB.on && DB.loaded && Date.now() - DB.okAt < 2 * 3600e3; // only then may the pinned copy leave history out
+async function dbFlush() { if (!DB.pending || !DB.loaded || S.standby) return; const x = DB.pending; DB.pending = null; clearTimeout(DB.timer); DB.timer = null;
+  try { await dbPut('extras', { at: Date.now(), ...x }); DB.wroteAt = DB.okAt = Date.now(); if (Date.now() - DB.okLog > 6 * 3600e3) { DB.okLog = Date.now(); log('DB saved history', JSON.stringify(Object.fromEntries(Object.entries(x).map(([k, v]) => [k, v ? JSON.stringify(v).length : 0])))); } }
+  catch (e) { DB.pending = DB.pending || x; DB.wroteAt = Date.now(); DB.okAt = 0; /* not healthy: the pinned copy keeps the history again */ if (Date.now() - DB.errLog > 3600e3) { DB.errLog = Date.now(); log('DB save failed', e.message); } } }
+function dbQueue(x) { if (!DB.on || !DB.loaded) return; DB.pending = x; const due = DB.wroteAt + DB_EVERY - Date.now(); if (due <= 0) dbFlush(); else if (!DB.timer) DB.timer = setTimeout(dbFlush, due); }
+async function dbLoad() { // after the pinned settings: fill back the history the pinned copy left out (never replaces anything newer in memory)
+  if (!DB.on || DB.loaded) return;
+  try { const x = await dbGet('extras'); DB.loaded = true; DB.okAt = Date.now(); const got = [];
+    if (x && x.sw && typeof x.sw === 'object' && SWEEP.every(y => !swRec(y.k).n)) { swState(); const L = lateState(); L.sw = x.sw; got.push('buy-in tests'); }
+    if (x && Array.isArray(x.otp) && !OT.state.p.length) { OT.load({ p: x.otp }); got.push(`${OT.state.p.length} open weather/sports practice bets`); }
+    if (x && Array.isArray(x.schist) && !(S.sc.hist || []).length) { S.sc.hist = x.schist; got.push('calibration history'); }
+    if (x && x.lrn && typeof x.lrn === 'object' && !(S.learn && Object.keys(S.learn).length)) { S.learn = x.lrn; got.push('research results'); }
+    log('DB loaded', x ? `saved ${Math.round((Date.now() - (x.at || 0)) / 60e3)} min ago` : 'empty', got.join(', ') || '(nothing to fill)');
+  } catch (e) { log('DB load failed', e.message, '— history stays in the pinned message; retrying in 5 min'); setTimeout(() => dbLoad().catch(() => {}), env.BOT_TEST === '1' ? 1000 : 5 * 60e3); }
+}
 const orderBlock = () => !S.settingsReady ? 'settings not loaded yet' : S.standby ? 'a newer copy of the bot is running' : null;
 function parsePinned(text) { const t = String(text || ''); if (!t.startsWith('⚙️ BOT SETTINGS')) return null; const zi = t.indexOf('\nZ:'); return zi >= 0 ? JSON.parse(zlib.inflateRawSync(Buffer.from(t.slice(zi + 3).trim(), 'base64')).toString()) : JSON.parse(t.slice(t.indexOf('{'))); }
 async function leaseCheck() { // a newer copy wrote its start time into the pinned settings: this copy stops trading, saving and messaging
@@ -1863,6 +1895,10 @@ async function onUpdate(u) {
   if (env.BOT_TEST === '1' && t === '/_weekly') { await say(weeklyReview()); return; }
   if (env.BOT_TEST === '1' && t === '/_lateblob') { await say(`LATEBLOB full:${!!lateBlob().sw} trimmed:${!!lateBlob(10, false).sw} last:${!!lateBlob(1, false).sw}`); return; }
   if (env.BOT_TEST === '1' && t === '/_schist') { await say(`SCHIST ${(S.sc.hist || []).length}`); return; }
+  if (env.BOT_TEST === '1' && t.startsWith('/_dbfail ')) { DB.fail = t.endsWith(' 1'); return; }
+  if (env.BOT_TEST === '1' && t === '/_dbflush') { DB.wroteAt = 0; await saveSettingsNow(); await dbFlush(); return; }
+  if (env.BOT_TEST === '1' && t === '/_dbreload') { DB.loaded = false; lateState().sw = {}; await dbLoad(); return; } // tests: a fresh start that only has Neon's copy
+  if (env.BOT_TEST === '1' && t === '/_db') { const x = DB.fake && DB.fake.has('extras') ? JSON.parse(DB.fake.get('extras')) : null; await say(`DBSTATE on:${DB.on} loaded:${DB.loaded} healthy:${dbHealthy()} sw:${!!(x && x.sw)} otp:${x ? (x.otp || []).length : -1}`); return; }
   if (env.BOT_TEST === '1' && t === '/_swgrade') { await sweepGrade(); return; }
   if (env.BOT_TEST === '1' && t === '/_daycheck') { const x = lateDayCheck(); if (x) await say(x); return; }
   if (env.BOT_TEST === '1' && t === '/_practice') return say(practiceUpdate());
@@ -1956,7 +1992,7 @@ http.createServer((rq, rs) => {
     { command: 'scan', description: 'Scan for trades now' }, { command: 'pause', description: 'Stop trading' }, { command: 'resume', description: 'Start again' },
     { command: 'lock', description: 'Stay in confirm mode' }, { command: 'auto', description: 'Allow auto-trading' }, { command: 'auto15', description: 'Auto 15-min trading on/off' }, { command: 'report', description: 'Today: trades, wins, losses, P&L' }, { command: 'news', description: 'Market-moving news + pauses' }, { command: 'research', description: 'What the self-test learned' }, { command: 'coins', description: 'Which coins/markets are live' }, { command: 'learn', description: 'Self-learning results per market' }, { command: 'bids', description: 'Resting limit bids' }, { command: 'paper', description: 'Practice-trading record' }, { command: 'why', description: 'Why it is/isn\'t trading 15-min now' }, { command: 'rollback', description: 'Undo last code change' },
     { command: 'help', description: 'All commands' }] });
-  await loadSettings(); schedule();
+  await loadSettings(); if (S.settingsReady) await Promise.race([dbLoad().catch(() => {}), new Promise(r => setTimeout(r, 12000))]); schedule();
   if (S.settingsReady) saveSettings().catch(() => {}); // mark this copy as the active one
   if (env.BOT_TEST !== '1') setInterval(() => leaseCheck().catch(() => {}), 15e3);
   try { const me = await tg('getMe', {}); log('SELFCHECK telegram', me.ok ? 'OK @' + me.result.username : 'FAILED'); } catch (e) { log('SELFCHECK telegram FAILED', e.message); }
