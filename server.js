@@ -164,7 +164,7 @@ async function saveSettingsNow() {
   if (text.length > 4090) { blob.LANES = Object.fromEntries(Object.entries(S.lanes || {}).map(([k, v]) => [k, { ...v, r: (v.r || []).slice(-6) }])); blob.PAPERS = { ...blob.PAPERS, r: (S.paper.r || []).slice(-50) }; text = zip(); }
   if (text.length > 4090) { delete blob.LRN; blob.SC = { ...S.sc, hist: [] }; text = zip(); } // research results are rebuilt by the next research run (3 min after a restart)
   if (text.length > 4090 && blob.OT && blob.OT.p) { blob.OT = OT.blob(false); text = zip(); if (Date.now() - (S.otRoomLog || 0) > 3600e3) { S.otRoomLog = Date.now(); log('SETTINGS: open weather/sports practice bets kept in memory only (no room)'); } } // records stay; only the open paper bets drop
-  if (Date.now() - (S.sizeLog || 0) > 3600e3 || text.length > 3900) { S.sizeLog = Date.now(); log('SETTINGS SIZE', text.length, 'of 4096'); }
+  if (Date.now() - (S.sizeLog || 0) > 3600e3 || (text.length > 4050 && Date.now() - (S.sizeLog || 0) > 300e3)) { S.sizeLog = Date.now(); log('SETTINGS SIZE', text.length, 'of 4096'); }
   if (text.length > 4090) { if (Date.now() - (S.bigWarn || 0) > 3600e3) { S.bigWarn = Date.now(); log('SETTINGS TOO BIG', text.length, 'chars — not saved'); say('⚠️ Settings too big to save — tell Claude.').catch(() => {}); } return; }
   if (pinnedId) { const r = await tg('editMessageText', { chat_id: OWNER, message_id: pinnedId, text }); if (r.ok || /not modified/.test(r.error || '')) return; }
   const r = await tg('sendMessage', { chat_id: OWNER, text, disable_notification: true });
