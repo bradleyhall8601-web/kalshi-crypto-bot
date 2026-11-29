@@ -150,7 +150,7 @@ let saveChain = Promise.resolve();
 function saveSettings() { saveChain = saveChain.then(saveSettingsNow, saveSettingsNow); return saveChain; }
 async function saveSettingsNow() {
   if (!OWNER || !S.settingsReady || S.standby) return; // never overwrite saved records with defaults, or from a copy that has been replaced
-  const blob = {}; for (const x of Object.values(SETTINGS)) blob[x.key] = CFG[x.key]; blob.SERIES = CFG.SERIES; blob.manualLock = S.manualLock; blob.paused = S.paused; blob.v = 27; blob.OWNER = { id: BOOT.id, at: BOOT.at }; blob.REST = S.rest; blob.PAPERS = { r: S.paper.r, tot: S.paper.tot, pos: S.paper.pos, bids: S.paper.bids, since: S.paper.since, old: S.paper.old, late: lateBlob() }; blob.LANES = S.lanes; blob.CALFIT = S.cal; blob.SC = S.sc; blob.LED = S.led; blob.SETL = S.setlTs; blob.LRN = S.learn; blob.NPS = (S.pauseStories || []).slice(-30); blob.OT = OT.blob(); // stories already paused for survive restarts; weather/sports practice records
+  const blob = {}; for (const x of Object.values(SETTINGS)) blob[x.key] = CFG[x.key]; blob.SERIES = CFG.SERIES; blob.manualLock = S.manualLock; blob.paused = S.paused; blob.v = 27; if (S.manAll) blob.MANA = S.manAll; blob.OWNER = { id: BOOT.id, at: BOOT.at }; blob.REST = S.rest; blob.PAPERS = { r: S.paper.r, tot: S.paper.tot, pos: S.paper.pos, bids: S.paper.bids, since: S.paper.since, old: S.paper.old, late: lateBlob() }; blob.LANES = S.lanes; blob.CALFIT = S.cal; blob.SC = S.sc; blob.LED = S.led; blob.SETL = S.setlTs; blob.LRN = S.learn; blob.NPS = (S.pauseStories || []).slice(-30); blob.OT = OT.blob(); // stories already paused for survive restarts; weather/sports practice records
   if (DB.on && DB.loaded) { const late = (blob.PAPERS && blob.PAPERS.late) || {}; dbQueue({ sw: late.sw || null, otp: (blob.OT && blob.OT.p) || [], schist: (S.sc && S.sc.hist) || [], lrn: blob.LRN || null });
     if (dbHealthy()) { const l2 = { ...late }; delete l2.sw; blob.PAPERS = { ...blob.PAPERS, late: l2 }; if (blob.OT && blob.OT.p) blob.OT = OT.blob(false); if (blob.SC) blob.SC = { ...blob.SC, hist: [] }; delete blob.LRN; blob.DBX = 1; } } // that history lives in Neon (dbLoad fills it back)
   let text = '⚙️ BOT SETTINGS (do not unpin)\n' + JSON.stringify(blob);
@@ -160,7 +160,7 @@ async function saveSettingsNow() {
   if (text.length > 4090) { S.led.auto = (S.led.auto || []).filter(x => !x.done).slice(-20); blob.LED = S.led; text = zip(); }
   if (text.length > 4090 && blob.PAPERS && blob.PAPERS.late && blob.PAPERS.late.sw) { const late = { ...blob.PAPERS.late }; delete late.sw; blob.PAPERS = { ...blob.PAPERS, late }; text = zip(); if (Date.now() - (S.swRoomLog || 0) > 3600e3) { S.swRoomLog = Date.now(); log('SETTINGS: buy-in sweep totals kept in memory only (no room in the pinned message)'); } } // the new tests must never push out older records or the settings
   // still too big for Telegram (4096): trim the oldest history, never the settings themselves
-  if (text.length > 4090) { S.sc.hist = (S.sc.hist || []).slice(-120); blob.SC = S.sc; text = zip(); }
+  if (text.length > 4090) { blob.SC = { ...S.sc, hist: (S.sc.hist || []).slice(-120) }; text = zip(); } // trim the saved copy only: memory (and Neon) keep the full calibration history
   if (text.length > 4090) { blob.PAPERS = { ...blob.PAPERS, r: (S.paper.r || []).slice(-60), late: lateBlob(10, !!(blob.PAPERS.late && blob.PAPERS.late.sw)) }; text = zip(); }
   if (text.length > 4090) { S.sc.hist = (S.sc.hist || []).slice(-60); blob.SC = S.sc; blob.NPS = blob.NPS.slice(-5); text = zip(); }
   // 11/24: anchors + live record pushed it over again — keep trimming history (never settings, live record, stop flag, verdicts or anchors)
@@ -221,6 +221,7 @@ async function loadSettings() {
     if (blob.LANES && typeof blob.LANES === 'object') S.lanes = blob.LANES;
     if (blob.CALFIT && typeof blob.CALFIT === "object") S.cal = blob.CALFIT;
     if (blob.LED && typeof blob.LED.spent === 'number') S.led = { ...newLed(blob.LED.day), ...blob.LED };
+    if (blob.MANA && typeof blob.MANA.n === 'number') S.manAll = blob.MANA;
     if (!(blob.v >= 17) && env.BOT_TEST !== '1' && S.led && String(S.led.day) === '1795586400' && S.led.w >= 4) { S.led.w -= 4; S.led.pnl = Math.round((S.led.pnl - 1.09) * 100) / 100; log('LED FIX', 'removed the 12:45 PM CT results counted twice on 11/25 (4W, +$1.09)'); setTimeout(saveSettings, 3000); } // v17: one-time correction of today's tally
     if (!(blob.v >= 27) && env.BOT_TEST !== '1') { const P = paperRec(), sc = swScore(P), off = CFG.PAPER !== 1 && sc <= 0; if (off) CFG.PAPER = 1; // v27 (Brad 11/28 8:50 PM: "Do what's needed")
       setTimeout(() => { saveSettings(); say(`🧾 PRACTICE NOW JUDGED LIKE REAL MONEY (your call 11/28 8:50 PM: "do what's needed")\n📏 Every rule real money could follow now also keeps a second record that counts only what real money would really have bought: ${Math.round(CFG.LATE_MIN * 100)}–${Math.round(CFG.LATE_MAX * 100)}¢ leaders, no weekday mornings, max 2 per side per window, and a ${Math.round(CFG.SLIP * 100)}¢ fill charge per contract (today's real buys: retries cost ~1.7¢, misses and cheaper rechecks mostly cancel out).\n🗓️ The Sunday review now picks rules only on these records (300+ trades). The old practice totals keep counting as before.\n🎯 Model bids: ${off ? `back to PRACTICE — ${P.n} trades at ${(P.n ? P.sum / P.n * 100 : 0).toFixed(1)}¢/contract isn't clear of luck yet` : 'stay as they are'}. Real money again only when the record minus two luck margins (2×30¢/√trades) stays above 0 — at +2¢/contract that takes about 900 trades. Open model bids are cancelled; anything already bought settles as normal.\n💵 Real 15-min money is unchanged: "${lateName(lateChamp())}", max 2 per side, day stop 50%.`); }, 13000); }
@@ -264,7 +265,7 @@ function dayReport(L, title) {
     `🏆 Wins ${L.w} · 💔 Losses ${L.l}${settled ? ` · ${Math.round(L.w / settled * 100)}% hit` : ''}\n` +
     `${L.pnl >= 0 ? '📈' : '📉'} P&L ${L.pnl >= 0 ? '+' : ''}${money(L.pnl)} · 💸 fees ${money(L.fees)}\n` +
     (settled ? `🥇 best ${L.best >= 0 ? '+' : ''}${money(L.best)} · 🥶 worst ${money(L.worst)}\n` : '') +
-    `📝 Scorecard ${S.sc.wins}/${S.sc.n} alerts right` + (acctCache ? `\n💰 Wallet ${money(acctCache.v.cash)}` : '');
+    `📝 Scorecard ${S.sc.wins}/${S.sc.n} alerts right` + ((L.mw || 0) + (L.ml || 0) ? `\n✋ Your own bets: ${L.mw || 0}W·${L.ml || 0}L ${(L.mpnl || 0) >= 0 ? '+' : '−'}${money(Math.abs(L.mpnl || 0))} (included above; not in the bot's limits)` : '') + (acctCache ? `\n💰 Wallet ${money(acctCache.v.cash)}` : '');
 }
 async function rollDay(today) {
   if (S.led.day === today) return;
@@ -405,6 +406,27 @@ async function account(fresh = false) {
 // Kalshi's settlement shows the cost of every contract bought in the market, but pays only what is still held at the close: if some were sold before the close
 // (a manual trade), the record alone looks like a big loss (live 11/27 9:30 AM CT: "LOSS −$10.45" on NEAR while the account's money went UP). Held contracts can't cost over $1 each.
 const settleIncomplete = s => { if (['yes_count_fp', 'yes_count', 'no_count_fp', 'no_count'].every(k => s[k] === undefined)) return false; const yc = cnt(s, 'yes_count'), nc = cnt(s, 'no_count'), ycost = d(s, 'yes_total_cost') || 0, ncost = d(s, 'no_total_cost') || 0; return ycost > yc + 0.011 || ncost > nc + 0.011; };
+// hand-placed bets (Brad 11/28 10:08 PM: not counted in the 60% open-bet cap, "but just keep track of them"). Every bot order carries a client_order_id starting
+// "kbot-"; a fill whose order has any other id was placed by hand (the Kalshi app or site). Read-only: trading and limits are unchanged.
+const MAN = { at: 0, t: {}, b: new Set(), ok: false }; // t: ticker -> { c contracts, cost, at } hand-placed in the last 36 h · b: tickers the bot bought
+async function manualScan(force = false) {
+  if (!force && Date.now() - MAN.at < 5 * 60e3) return; MAN.at = Date.now();
+  const since = Math.floor(Date.now() / 1000) - 36 * 3600;
+  const [fills, orders] = await Promise.all([pageAll(`/portfolio/fills?min_ts=${since}`, 'fills'), pageAll(`/portfolio/orders?min_ts=${since}`, 'orders')]);
+  const coid = new Map(orders.map(o => [o.order_id, String(o.client_order_id || '')]));
+  if (fills.length && !orders.some(o => /^kbot-/.test(String(o.client_order_id || ''))) && (S.led.n || 0) > 0) { MAN.ok = false; return; } // can't tell the bot's orders apart: report nothing rather than guess
+  const t = {}, b = new Set();
+  for (const f of fills) { const id = coid.get(f.order_id), tk = f.ticker || f.market_ticker; if (id === undefined) continue; // order not listed: unknown, never counted as yours
+    if (/^kbot-/.test(id)) { b.add(tk); continue; }
+    const held = f.outcome_side || (f.action === 'sell' ? (f.side === 'yes' ? 'no' : 'yes') : f.side), px = held === 'no' ? d(f, 'no_price') : d(f, 'yes_price'), c = cnt(f), fee = d(f, 'fee_cost');
+    const x = t[tk] = t[tk] || { c: 0, cost: 0, at: Number(f.ts) || Math.floor(Date.parse(f.created_time || 0) / 1000) || 0 }; x.c += c; x.cost = Math.round((x.cost + c * (px === px ? px : 0) + (fee === fee ? fee : 0)) * 10000) / 10000; }
+  MAN.t = t; MAN.b = b; MAN.ok = true;
+}
+const isManual = tk => MAN.ok && !!MAN.t[tk] && !MAN.b.has(tk); // a market the bot also bought stays the bot's (its own records cover it)
+const manToday = () => { const t0 = startOfTodayCT(); return Object.entries(MAN.t).filter(([tk, x]) => x.at >= t0 && !MAN.b.has(tk)); };
+const manLine = (prefix = '✋ Your own bets') => { const L = S.led, n = (L.mw || 0) + (L.ml || 0), A = S.manAll || { n: 0, w: 0, pnl: 0 }, td = manToday(), open = (MAN.open || []);
+  if (!MAN.ok || (!td.length && !n && !open.length && !A.n)) return '';
+  return `${prefix} (not in the bot's limits): today ${td.length} bet${td.length === 1 ? '' : 's'} · ${money(td.reduce((a, [, x]) => a + x.cost, 0))} in${n ? ` · settled ${L.mw || 0}W·${L.ml || 0}L ${(L.mpnl || 0) >= 0 ? '+' : '−'}${money(Math.abs(L.mpnl || 0))}` : ''}${open.length ? ` · ${open.length} open (${money(open.reduce((a, tk) => a + ((MAN.t[tk] || {}).cost || 0), 0))})` : ''}${A.n ? ` · all-time ${A.w}W·${A.n - A.w}L ${A.pnl >= 0 ? '+' : '−'}${money(Math.abs(A.pnl))}` : ''}`; };
 async function accountRaw() {
   const b = await kalshi('GET', '/portfolio/balance');
   const cash = d(b, 'balance');
@@ -422,19 +444,21 @@ async function accountRaw() {
   const fresh = settles.filter(x => stime(x) > S.setlTs).sort((x, y) => stime(x) - stime(y));
   if (fresh.length) S.setlTs = stime(fresh[fresh.length - 1]); // claim them NOW, before any await: two scans checking the account at once both reported 12:45 PM's results and counted them twice (live 11/25)
   const setl = [];
+  if (fresh.length) await manualScan(true).catch(e => log('manual scan failed', e.message)); // which of these were placed by hand
   for (const x of fresh) {
     const pl = pnlOf(x), res = String(x.market_result || x.result || '').toUpperCase(), tk = x.ticker || x.market_ticker;
     if (soldT.includes(tk)) { log('SOLD-EARLY SETTLEMENT', JSON.stringify(x)); if (emptySold(x)) continue; } // already counted when it was sold
     if (settleIncomplete(x)) { log('SETTLEMENT INCOMPLETE', JSON.stringify(x)); setl.push({ pl: null, line: `ℹ️ ${label(tk)}: contracts were sold before the close (a manual trade?) — Kalshi's record can't show its real result, left out of the tally` }); continue; }
     await rollDay(String(startOfTodayCT()));
     if (pl >= 0) S.led.w++; else S.led.l++;
+    const man = isManual(tk); if (man) { if (pl >= 0) S.led.mw = (S.led.mw || 0) + 1; else S.led.ml = (S.led.ml || 0) + 1; S.led.mpnl = Math.round(((S.led.mpnl || 0) + pl) * 100) / 100; const A = S.manAll = S.manAll || { n: 0, w: 0, pnl: 0 }; A.n += 1; A.w += pl >= 0 ? 1 : 0; A.pnl = Math.round((A.pnl + pl) * 100) / 100; }
     S.led.pnl = Math.round((S.led.pnl + pl) * 100) / 100; S.led.best = Math.max(S.led.best, pl); S.led.worst = Math.min(S.led.worst, pl);
-    setl.push({ pl, line: `${pl >= 0 ? '🏆 WIN' : '💔 LOSS'} ${pl >= 0 ? '+' : ''}${money(pl)} · ${label(tk)}${res ? ` → ${res}` : ''}` });
+    setl.push({ pl, line: `${pl >= 0 ? '🏆 WIN' : '💔 LOSS'} ${pl >= 0 ? '+' : ''}${money(pl)} · ${label(tk)}${res ? ` → ${res}` : ''}${man ? ' · ✋ your bet' : ''}` });
   }
   if (setl.length) { // one message per batch (a window's coins settle together) instead of one per coin
     const sc = setl.filter(y => y.pl !== null), net = sc.reduce((x, y) => x + y.pl, 0), wins = sc.filter(y => y.pl >= 0).length;
     await say(`${sc.length > 1 ? `🧾 RESULTS · ${wins}W·${sc.length - wins}L ${net >= 0 ? '+' : '−'}${money(Math.abs(net))}\n` : ''}${setl.map(y => y.line).join('\n')}\n` +
-      `📊 Account today ${S.led.w}W·${S.led.l}L ${S.led.pnl >= 0 ? '+' : ''}${money(S.led.pnl)} · all-time ${profit >= 0 ? '+' : ''}${money(profit)}`);
+      `📊 Account today ${S.led.w}W·${S.led.l}L ${S.led.pnl >= 0 ? '+' : ''}${money(S.led.pnl)} · all-time ${profit >= 0 ? '+' : ''}${money(profit)}${(S.led.mw || 0) + (S.led.ml || 0) ? ` · ✋ yours today ${S.led.mw || 0}W·${S.led.ml || 0}L ${(S.led.mpnl || 0) >= 0 ? '+' : '−'}${money(Math.abs(S.led.mpnl || 0))}` : ''}`);
   }
   if (fresh.length) saveSettings().catch(() => {});
   // today's spend = buys filled since midnight CT
@@ -458,6 +482,7 @@ async function accountRaw() {
   const pos = await kalshi('GET', '/portfolio/positions?count_filter=position&limit=1000');
   const live = (pos.market_positions || []).filter(p => cnt(p, 'position') !== 0);
   const held = new Set(live.map(p => p.ticker.split('-').slice(0, -1).join('-')));
+  await manualScan().catch(e => log('manual scan failed', e.message)); MAN.open = live.map(p => p.ticker).filter(isManual); // hand-placed positions still open
   const exps = live.map(p => d(p, 'market_exposure')).filter(x => x === x);
   const exposure = !live.length ? 0 : exps.length ? exps.reduce((a, x) => a + Math.abs(x), 0) : null; // $ tied up in open positions (Kalshi's own number)
 
@@ -1046,7 +1071,7 @@ function practiceUpdate() { // Brad 11/27 9:51 PM: a clean Telegram — practice
     `⏰ Best 15-min practice rule: ${best.x.name} ${f(best.r.sum)} over ${best.r.n} trades (${c(best.r.avg)}/contract)\n` +
     (CFG.PAPER === 1 ? `🎯 Model bids (practice): ${P.n} trades ${f(P.sum)} (${c(P.avg)}/contract) — real money after ${CFG.PAPER_PROVE_N}+ trades at +${Math.round(CFG.PAPER_PROVE_EDGE * 100)}¢ and clear of luck\n` : '') +
     `🧾 "${lateName(lateChamp())}" judged like real money: ${rcF(lateChamp())} (trades·¢/contract)\n` +
-    `🏟️ Weather/sports practice: ${f(ot)} — real money at +$${CFG.OT_GOAL > 0 ? CFG.OT_GOAL : 10}`;
+    `🏟️ Weather/sports practice: ${f(ot)} — real money at +$${CFG.OT_GOAL > 0 ? CFG.OT_GOAL : 10}` + (manLine() ? '\n' + manLine() : '');
 }
 const benchLine = () => { const b = benchedNow(); return `🪑 Benched now: ${b.length ? b.join(', ') : 'nothing (every coin and time of day is above −2¢/contract)'}`; };
 const lateLines = () => LATE_VARIANTS.map(x => `${lateLine(x)} · ${lateState().v[x.k].pos.length} open${x.bid ? ` · ${lateState().v[x.k].miss || 0} bids never filled` : ''}${x.exit ? ` · ${(lateState().v[x.k].xn || 0) + lateState().v[x.k].pos.filter(o => o.xp !== undefined).length} sold early (graded ones ${(lateState().v[x.k].xs || 0) >= 0 ? 'saved' : 'cost'} ${money(Math.abs(lateState().v[x.k].xs || 0))} vs holding)` : ''}`).join('\n') + '\n' + LATE_FILTERS.map(fLine).join('\n') + '\n' + benchLine() + '\n' + arbLine() + (CFG.LATE_LIVE === 1 || lateState().live.n || lateState().live.stopped ? '\n' + liveLine() + '\n' + champLine() : '');
@@ -1996,7 +2021,7 @@ async function onUpdate(u) {
   }
   try {
     const a = await account();
-    return say(`📊 Status\nMode: ${S.paused ? 'PAUSED' : CFG.PAPER === 1 ? '📄 PAPER (practice, no real money)' : S.unlocked ? 'AUTO' : 'CONFIRM (you tap to buy)'}\nAuto 15-min: ${CFG.AUTO_FAST !== 1 ? 'OFF' : S.led.fastOff ? 'STOPPED for today' : S.led.safe ? 'ON · 🛡 SAFE MODE today (1 contract, 5¢+ edges)' : 'ON'} · today ${money(S.led.fast || 0)}/${CFG.FAST_DAY > 0 ? money(CFG.FAST_DAY) : 'no limit'} · result ${(S.led.autoPnl || 0) >= 0 ? '+' : '−'}${money(Math.abs(S.led.autoPnl || 0))}\nAuto hourly: ${CFG.AUTO_HOURLY !== 1 ? 'OFF' : S.led.fastOff ? 'STOPPED for today' : S.led.safe ? 'ON · 🛡 SAFE MODE' : 'ON'} · always-in ${CFG.ALWAYS_IN === 1 ? 'ON' : 'OFF'} · 🛡 reserve ${money(resv(a))} · max ${Math.round(CFG.TRADE_PCT * 100)}% of wallet/trade\nCash: ${money(a.cash)} · 📋 limit bids ${CFG.MAKER === 1 ? `ON (${Object.keys(S.rest || {}).length} resting)` : 'OFF'} · sizing ${CFG.KELLY > 0 ? `½-Kelly, max ${Math.round(CFG.TRADE_PCT * 100)}%/trade` : 'fixed'}\nProfit since start: ${money(a.profit)} (auto at ${money(CFG.UNLOCK_PROFIT)})\nToday: ${money(a.spent)} of ${money(a.dayCap)} · max ${money(a.tradeCap)}/trade\nLast scan: ${S.lastScan ? timeCT(S.lastScan) : 'not yet'}${S.lastError ? '\nLast error: ' + S.lastError : ''}\n\n/help for all commands`);
+    return say(`📊 Status\nMode: ${S.paused ? 'PAUSED' : CFG.PAPER === 1 ? '📄 PAPER (practice, no real money)' : S.unlocked ? 'AUTO' : 'CONFIRM (you tap to buy)'}\nAuto 15-min: ${CFG.AUTO_FAST !== 1 ? 'OFF' : S.led.fastOff ? 'STOPPED for today' : S.led.safe ? 'ON · 🛡 SAFE MODE today (1 contract, 5¢+ edges)' : 'ON'} · today ${money(S.led.fast || 0)}/${CFG.FAST_DAY > 0 ? money(CFG.FAST_DAY) : 'no limit'} · result ${(S.led.autoPnl || 0) >= 0 ? '+' : '−'}${money(Math.abs(S.led.autoPnl || 0))}\nAuto hourly: ${CFG.AUTO_HOURLY !== 1 ? 'OFF' : S.led.fastOff ? 'STOPPED for today' : S.led.safe ? 'ON · 🛡 SAFE MODE' : 'ON'} · always-in ${CFG.ALWAYS_IN === 1 ? 'ON' : 'OFF'} · 🛡 reserve ${money(resv(a))} · max ${Math.round(CFG.TRADE_PCT * 100)}% of wallet/trade\nCash: ${money(a.cash)} · 📋 limit bids ${CFG.MAKER === 1 ? `ON (${Object.keys(S.rest || {}).length} resting)` : 'OFF'} · sizing ${CFG.KELLY > 0 ? `½-Kelly, max ${Math.round(CFG.TRADE_PCT * 100)}%/trade` : 'fixed'}\nProfit since start: ${money(a.profit)} (auto at ${money(CFG.UNLOCK_PROFIT)})\nToday: ${money(a.spent)} of ${money(a.dayCap)} · max ${money(a.tradeCap)}/trade\nLast scan: ${S.lastScan ? timeCT(S.lastScan) : 'not yet'}${S.lastError ? '\nLast error: ' + S.lastError : ''}${manLine() ? '\n' + manLine() : ''}\n\n/help for all commands`);
   } catch (e) { return say('⚠️ Can\'t reach Kalshi: ' + e.message.slice(0, 200)); }
 }
 

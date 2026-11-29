@@ -129,6 +129,7 @@ global.fetch = async (url, o = {}) => {
       W.shards[b.source_exchange_shard] -= amt; W.shards[b.destination_exchange_shard] = (W.shards[b.destination_exchange_shard] || 0) + amt;
       return J({ transfer_id: 't' + W.transfers.length });
     }
+    if (path.endsWith('/portfolio/orders') && o.method === 'GET') return J({ orders: W.orderList || W.orders.map((b, i) => ({ order_id: 'bot' + i, client_order_id: b.client_order_id })), cursor: '' }); // list: the bot's orders carry kbot- ids (tests add hand-placed ones)
     if (path.endsWith('/portfolio/orders')) return J({ error: { code: 'deprecated_v1_order_endpoint' } }, 410);
     if (path.endsWith('/portfolio/events/orders')) {
       const m = (W.live && W.live[b.ticker]) || W.markets[b.ticker];
