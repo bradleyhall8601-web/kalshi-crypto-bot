@@ -564,6 +564,40 @@ W.shards = { 0: 0.66, 2: 0 };
     ok(msgs().slice(c0).some(m => /WEEKLY REVIEW/.test(m) && /goal \$150\/day/.test(m)), 'weekly review report', msgs().slice(c0).join(' | ')); }
   await send('/_govreset'); await wait(100);
 
+  console.log('\n23. Practice judged like real money (Brad 11/28 8:50 PM: "Do what\'s needed")');
+  for (const k of Object.keys(W.markets)) if (W.markets[k].status === 'open') delete W.markets[k];
+  await send('/_lateposclear'); await send('/set latelive 0'); await send('/set latemin 0.8'); await send('/set side2 1'); await send('/set slip 0.01'); await send('/set lateam 1'); await send('/_ctclock 20 0'); await wait(300);
+  const rc = async k => { await send('/_rc ' + k); await wait(150); const m = last().match(/RC \S+ n=(\d+) w=(\d+) sum=(-?[\d.]+)/); return m ? { n: +m[1], w: +m[2], sum: +m[3] } : null; };
+  { const r0 = await rc('m12'), c0 = await rc('cap'), p0 = Number(((pinned().PAPERS.late || {}).v || {}).m12 ? pinned().PAPERS.late.v.m12.n : 0);
+    const a = market('KXSOL15M', 2.9, 0.69), b = market('KXETH15M', 2.9, 0.84), c = market('KXXRP15M', 2.9, 0.89), e = market('KXDOGE15M', 2.9, 0.94); // asks 70¢, 85¢, 90¢, 95¢: all YES
+    await send('/_fasttick'); await wait(4000);
+    for (const m of [a, b, c, e]) settle(m, 'yes'); await send('/_lateclosed'); await send('/scan'); await wait(5000);
+    const r1 = await rc('m12'), c1 = await rc('cap');
+    ok(r1 && r1.n - r0.n === 2 && Math.abs((r1.sum - r0.sum) - 0.12) < 0.005, 'judged like real money: only the 2 priced highest in the 80–97¢ band count, each less 1¢ (95¢ +4¢, 90¢ +8¢)', JSON.stringify([r0, r1]));
+    ok(c1 && c1.n - c0.n === 2, 'the "max 2 per side" rule gets the same 2', JSON.stringify([c0, c1]));
+    await until(() => pinned().PAPERS.late.v.m12.n - p0 >= 4, 6000);
+    ok(pinned().PAPERS.late.v.m12.n - p0 === 4, 'the plain practice record still counts all 4 (history kept as before)', String(pinned().PAPERS.late.v.m12.n - p0));
+    for (const m of [a, b, c, e]) delete W.markets[m.ticker]; }
+  { await send('/_lateposclear'); await send('/_ctclock 7 1'); await wait(100); const r0 = await rc('m12'); // a US weekday morning: real money sits out, so does the record
+    const a = market('KXBTC15M', 2.9, 0.89); await send('/_fasttick'); await wait(4000);
+    settle(a, 'yes'); await send('/_lateclosed'); await send('/scan'); await wait(5000);
+    const r1 = await rc('m12'); ok(r1 && r1.n === r0.n, 'weekday-morning practice trades are left out of the real-money record', JSON.stringify([r0, r1]));
+    delete W.markets[a.ticker]; await send('/_ctclock 20 0'); }
+  { await send('/_lateposclear'); const s0 = await rc('e9'); const a = market('KXSOL15M', 5.5, 0.89), b = market('KXETH15M', 5.5, 0.76); // minute-9 buy-in: 90¢ counts, 77¢ is under the band
+    await send('/_fasttick'); await wait(4000);
+    settle(a, 'yes'); settle(b, 'yes'); await send('/_lateclosed'); await send('/_swgrade'); await wait(300);
+    const s1 = await rc('e9'); ok(s1 && s1.n - s0.n === 1 && Math.abs((s1.sum - s0.sum) - 0.08) < 0.005, 'buy-in minute tests keep a real-money record too (90¢ win: +9¢ less 1¢)', JSON.stringify([s0, s1]));
+    delete W.markets[a.ticker]; delete W.markets[b.ticker]; }
+  await send('/paper'); await wait(400);
+  ok(/🧾 Judged like real money \(80–97¢, no weekday mornings, max 2 per side, −1¢ fill/.test(last()) && /🧾 Buy-in minutes judged like real money: m1 /.test(last()), '/paper shows the real-money-conditions records', (last().match(/🧾[^\n]*/g) || []).join(' || '));
+  ok(last().length < 4096, '/paper still fits one Telegram message', String(last().length));
+  { await send('/_champ m12'); await send('/_rcset m12 400 0'); await send('/_rcset cap 400 20'); await wait(100); const c0 = msgs().length; await send('/_weekly'); await wait(300);
+    ok(msgs().slice(c0).some(m => /moves to "12th-min · max 2 per side"/.test(m) && /judged like real money/.test(m)), 'weekly review picks rules on the real-money records (400 trades at +5¢ beats luck and the current rule)', msgs().slice(c0).join(' | '));
+    await send('/_rcset cap 400 0'); await send('/_rcset m12 0 0'); await send('/_champ m12'); }
+  await send('/set latemin 0.6'); await send('/set side2 0'); await send('/_ctclock off'); await wait(200);
+  { const c0 = msgs().length; await send('/_longmsg'); await wait(500); const got = msgs().slice(c0);
+    ok(got.length === 2 && got.every(m => m.length <= 4096) && /line 0 /.test(got[0]) && /line 119 /.test(got[1]), 'a message over Telegram\'s 4096 limit goes out in parts (not lost)', got.map(m => m.length).join(',')); }
+
   console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.log('TEST CRASH', e); process.exit(1); });

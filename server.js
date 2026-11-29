@@ -67,6 +67,7 @@ const CFG = {
   CLEAN: env.BOT_TEST === '1' ? 0 : 1, // Brad 11/27 9:51 PM "make sure the Telegram is reporting properly and clean": 1 = real money + alerts only, practice/test updates in one 📄 message every 3 h (was ~15 messages an hour); 0 = everything. Tests default to 0 (they check the practice messages)
   QUIET: 1, // Telegram: 1 = only what matters (news only when it pauses trading, window recap only when the main strategy acted); 0 = everything
   OTHER: 1, OT_LIVE: 1, OT_GOAL: 10, // weather + sports practice bets (Brad 11/26 8:30 PM: "place bets on sports, crypto, weather ASWELL", chose practice first; 8:43 PM: "Profit 10$ then go to REAL FUNDS")
+  SLIP: 0.01, // practice charge per contract for real-world fills (11/28 measured over ~95 real buys: retries +1.7¢ on 1 in 6, cheaper rechecks −2.7¢ on 1 in 6, 1 in 9 missed after the price jumped → under 1¢ net; 1¢ kept as a margin)
   LATE_MIN: 0.60, LATE_AM: 1, // real 15-min money skips leaders under 60¢ and US mornings (6–10 AM CT on US weekdays) — 11/24–26 real record: −4.7¢ and −10.8¢/contract there; paper tests still take them
   DAY_LOSS_PCT: 0.5, LOCK_MIN: 1.5, LOCK_KEEP: 0, // Brad 11/27: limits that protect the day's profit but never cap a winning run; profit lock off (Brad 11/27 8:48 PM: "CONSTANT FIRE OFF WHEN READY") — /set lockkeep 0.5 brings it back
   LATE: 1, LATE_MAX: 0.97, LATE_LIVE: 0, LATE_STOP: 5, LATE_PER: 15, LATE_GRACE: 0.01, // LATE_LIVE: real-money 12th-minute strategy (all coins), 1 contract per coin per LATE_PER $ of account; turns itself off after LATE_STOP $ lost
@@ -122,6 +123,7 @@ const SETTINGS = {
   lategrace:{ key: 'LATE_GRACE', desc: 'real 12th-minute buys may pay up to this much above the ask so they fill (never above latemax)', min: 0, max: 0.05 },
   lateper:  { key: 'LATE_PER', desc: 'real 12th-minute size: 1 contract per coin for every this many $ in the account', min: 1, max: 10000 },
   latestop: { key: 'LATE_STOP', desc: 'real 12th-minute strategy turns itself off after losing this many $ in total', min: 0.5, max: 10000 },
+  slip:     { key: 'SLIP', desc: 'practice fill charge per contract (real-money records)', min: 0, max: 0.05 },
   latemin:  { key: 'LATE_MIN', desc: 'real 15-min buys skip a leader priced under this (a coin flip plus the biggest fee)', min: 0.01, max: 0.97 },
   daystop:  { key: 'DAY_LOSS_PCT', desc: "real 15-min buys stop until midnight CT after losing this share of the day's starting money in a day (0.15 = 15%, at least $2; 0 = off)", min: 0, max: 1 },
   lockmin:  { key: 'LOCK_MIN', desc: "profit lock starts once real 15-min buys are up this many $ in a day", min: 0.1, max: 10000 },
@@ -148,7 +150,7 @@ let saveChain = Promise.resolve();
 function saveSettings() { saveChain = saveChain.then(saveSettingsNow, saveSettingsNow); return saveChain; }
 async function saveSettingsNow() {
   if (!OWNER || !S.settingsReady || S.standby) return; // never overwrite saved records with defaults, or from a copy that has been replaced
-  const blob = {}; for (const x of Object.values(SETTINGS)) blob[x.key] = CFG[x.key]; blob.SERIES = CFG.SERIES; blob.manualLock = S.manualLock; blob.paused = S.paused; blob.v = 26; blob.OWNER = { id: BOOT.id, at: BOOT.at }; blob.REST = S.rest; blob.PAPERS = { r: S.paper.r, tot: S.paper.tot, pos: S.paper.pos, bids: S.paper.bids, since: S.paper.since, old: S.paper.old, late: lateBlob() }; blob.LANES = S.lanes; blob.CALFIT = S.cal; blob.SC = S.sc; blob.LED = S.led; blob.SETL = S.setlTs; blob.LRN = S.learn; blob.NPS = (S.pauseStories || []).slice(-30); blob.OT = OT.blob(); // stories already paused for survive restarts; weather/sports practice records
+  const blob = {}; for (const x of Object.values(SETTINGS)) blob[x.key] = CFG[x.key]; blob.SERIES = CFG.SERIES; blob.manualLock = S.manualLock; blob.paused = S.paused; blob.v = 27; blob.OWNER = { id: BOOT.id, at: BOOT.at }; blob.REST = S.rest; blob.PAPERS = { r: S.paper.r, tot: S.paper.tot, pos: S.paper.pos, bids: S.paper.bids, since: S.paper.since, old: S.paper.old, late: lateBlob() }; blob.LANES = S.lanes; blob.CALFIT = S.cal; blob.SC = S.sc; blob.LED = S.led; blob.SETL = S.setlTs; blob.LRN = S.learn; blob.NPS = (S.pauseStories || []).slice(-30); blob.OT = OT.blob(); // stories already paused for survive restarts; weather/sports practice records
   if (DB.on && DB.loaded) { const late = (blob.PAPERS && blob.PAPERS.late) || {}; dbQueue({ sw: late.sw || null, otp: (blob.OT && blob.OT.p) || [], schist: (S.sc && S.sc.hist) || [], lrn: blob.LRN || null });
     if (dbHealthy()) { const l2 = { ...late }; delete l2.sw; blob.PAPERS = { ...blob.PAPERS, late: l2 }; if (blob.OT && blob.OT.p) blob.OT = OT.blob(false); if (blob.SC) blob.SC = { ...blob.SC, hist: [] }; delete blob.LRN; blob.DBX = 1; } } // that history lives in Neon (dbLoad fills it back)
   let text = '⚙️ BOT SETTINGS (do not unpin)\n' + JSON.stringify(blob);
@@ -162,7 +164,7 @@ async function saveSettingsNow() {
   if (text.length > 4090) { blob.PAPERS = { ...blob.PAPERS, r: (S.paper.r || []).slice(-60), late: lateBlob(10, !!(blob.PAPERS.late && blob.PAPERS.late.sw)) }; text = zip(); }
   if (text.length > 4090) { S.sc.hist = (S.sc.hist || []).slice(-60); blob.SC = S.sc; blob.NPS = blob.NPS.slice(-5); text = zip(); }
   // 11/24: anchors + live record pushed it over again — keep trimming history (never settings, live record, stop flag, verdicts or anchors)
-  if (text.length > 4090) { blob.NPS = (blob.NPS || []).slice(-3).map(x => { const t = news.storyTags(x.title), v = [...new Set([...(x.v || []), ...(t.v || [])])]; return { title: String(x.title).slice(0, 60), at: x.at, ...(x.c || t.c ? { c: 1 } : {}), ...(v.length ? { v } : {}) }; }); blob.SC = { ...S.sc, hist: (S.sc.hist || []).slice(-30) }; blob.PAPERS = { ...blob.PAPERS, late: lateBlob(5) }; text = zip(); }
+  if (text.length > 4090) { blob.NPS = (blob.NPS || []).slice(-3).map(x => { const t = news.storyTags(x.title), v = [...new Set([...(x.v || []), ...(t.v || [])])]; return { title: String(x.title).slice(0, 60), at: x.at, ...(x.c || t.c ? { c: 1 } : {}), ...(v.length ? { v } : {}) }; }); blob.SC = { ...S.sc, hist: (S.sc.hist || []).slice(-30) }; blob.PAPERS = { ...blob.PAPERS, late: lateBlob(5, !!(blob.PAPERS.late && blob.PAPERS.late.sw)) }; text = zip(); }
   if (text.length > 4090) { blob.LANES = Object.fromEntries(Object.entries(S.lanes || {}).map(([k, v]) => [k, { ...v, r: (v.r || []).slice(-6) }])); blob.PAPERS = { ...blob.PAPERS, r: (S.paper.r || []).slice(-50) }; text = zip(); }
   if (text.length > 4090) { delete blob.LRN; blob.SC = { ...S.sc, hist: [] }; text = zip(); } // research results are rebuilt by the next research run (3 min after a restart)
   if (text.length > 4090 && blob.OT && blob.OT.p) { blob.OT = OT.blob(false); text = zip(); if (Date.now() - (S.otRoomLog || 0) > 3600e3) { S.otRoomLog = Date.now(); log('SETTINGS: open weather/sports practice bets kept in memory only (no room)'); } } // records stay; only the open paper bets drop
@@ -220,6 +222,8 @@ async function loadSettings() {
     if (blob.CALFIT && typeof blob.CALFIT === "object") S.cal = blob.CALFIT;
     if (blob.LED && typeof blob.LED.spent === 'number') S.led = { ...newLed(blob.LED.day), ...blob.LED };
     if (!(blob.v >= 17) && env.BOT_TEST !== '1' && S.led && String(S.led.day) === '1795586400' && S.led.w >= 4) { S.led.w -= 4; S.led.pnl = Math.round((S.led.pnl - 1.09) * 100) / 100; log('LED FIX', 'removed the 12:45 PM CT results counted twice on 11/25 (4W, +$1.09)'); setTimeout(saveSettings, 3000); } // v17: one-time correction of today's tally
+    if (!(blob.v >= 27) && env.BOT_TEST !== '1') { const P = paperRec(), sc = swScore(P), off = CFG.PAPER !== 1 && sc <= 0; if (off) CFG.PAPER = 1; // v27 (Brad 11/28 8:50 PM: "Do what's needed")
+      setTimeout(() => { saveSettings(); say(`🧾 PRACTICE NOW JUDGED LIKE REAL MONEY (your call 11/28 8:50 PM: "do what's needed")\n📏 Every rule real money could follow now also keeps a second record that counts only what real money would really have bought: ${Math.round(CFG.LATE_MIN * 100)}–${Math.round(CFG.LATE_MAX * 100)}¢ leaders, no weekday mornings, max 2 per side per window, and a ${Math.round(CFG.SLIP * 100)}¢ fill charge per contract (today's real buys: retries cost ~1.7¢, misses and cheaper rechecks mostly cancel out).\n🗓️ The Sunday review now picks rules only on these records (300+ trades). The old practice totals keep counting as before.\n🎯 Model bids: ${off ? `back to PRACTICE — ${P.n} trades at ${(P.n ? P.sum / P.n * 100 : 0).toFixed(1)}¢/contract isn't clear of luck yet` : 'stay as they are'}. Real money again only when the record minus two luck margins (2×30¢/√trades) stays above 0 — at +2¢/contract that takes about 900 trades. Open model bids are cancelled; anything already bought settles as normal.\n💵 Real 15-min money is unchanged: "${lateName(lateChamp())}", max 2 per side, day stop 50%.`); }, 13000); }
     if (!(blob.v >= 26) && env.BOT_TEST !== '1') { CFG.LATE_AUTO = 0; CFG.LATE_SIDE2 = 1; setTimeout(() => { lateState().ch = 'calm'; saveSettings(); say(`🔐 REAL MONEY LOCKED ON ONE RULE (your call 11/28 9:29 AM: "do what you think and know best")\n🧠 Real 15-min money now stays on "12th-min · calm market" — the best long-run record (+$${lateRecOf('calm').sum.toFixed(2)} over ${lateRecOf('calm').n} practice trades). No more switching every hour after a lucky streak (11 switches since midnight).\n🛡️ Never more than 2 real bets on the same side in one window (the 2 priced highest) — 7:00 AM put 3 on "up" and lost all 3 (−$8.27).\n🧪 Practice keeps testing every rule; I'll review weekly. /set lateauto 1 brings back switching, /set side2 0 removes the 2-per-side limit.\n🛑 Kept: day stop at 50%, 80–97¢ prices, 1 contract per $10–15.`); }, 12000); } // v26
     if (!(blob.v >= 25) && env.BOT_TEST !== '1') { CFG.DAY_LOSS_PCT = 0.5; setTimeout(() => { saveSettings(); say(`🛑➡️ DAY LOSS STOP now 50% (your call 11/28 8:26 AM: "it shall continue")\n✅ Real 15-min buys are back on today — they stop until midnight only if the day's real result falls to −${money(lateDayLoss())} (half of the day's starting money).\n${liveLine()}`); }, 9000); } // v25
     if (!(blob.v >= 24) && env.BOT_TEST !== '1') { CFG.LOCK_KEEP = 0; setTimeout(() => { saveSettings(); say(`🔥 PROFIT LOCK OFF (your call 11/27 8:48 PM: "CONSTANT FIRE OFF WHEN READY")\n✅ Real 15-min buys fire every window a rule says is ready — no more stopping after a good day gives some back.\n🛑 Kept: the day-loss stop (−15% of the day's starting money, at least $2) so one bad night can't drain the wallet. /set daystop 0 turns that off too.\n📈 Bets still grow with the wallet: 1 contract per $10 while the rule is proven. /set lockkeep 0.5 brings the lock back.`); }, 9000); } // v24
@@ -307,7 +311,10 @@ async function tg(method, payload, tries = 0) {
   }
 }
 // every Telegram report is also written to the server log (one line), so a log review sees exactly what Brad saw
-const say = (text, extra = {}) => { if (!OWNER) return null; if (S.standby) { log('TG (standby, not sent)', String(text).replace(/\s*\n\s*/g, ' ⏎ ').slice(0, 300)); return Promise.resolve({ ok: false }); } log('TG', String(text).replace(/\s*\n\s*/g, ' ⏎ ').slice(0, 600)); return tg('sendMessage', { chat_id: OWNER, text, ...extra }); };
+const say = (text, extra = {}) => { if (!OWNER) return null; if (S.standby) { log('TG (standby, not sent)', String(text).replace(/\s*\n\s*/g, ' ⏎ ').slice(0, 300)); return Promise.resolve({ ok: false }); } log('TG', String(text).replace(/\s*\n\s*/g, ' ⏎ ').slice(0, 600));
+  if (String(text).length > 4090) { const parts = []; let cur = ''; for (const ln of String(text).split('\n')) { if (cur && (cur + '\n' + ln).length > 4000) { parts.push(cur); cur = ln; } else cur = cur ? cur + '\n' + ln : ln; } if (cur) parts.push(cur); // Telegram refuses anything over 4096 characters: send it in parts instead of losing it
+    return parts.reduce((p, x) => p.then(() => tg('sendMessage', { chat_id: OWNER, text: x.slice(0, 4090), ...extra })), Promise.resolve()); }
+  return tg('sendMessage', { chat_id: OWNER, text, ...extra }); };
 const num = v => (v === undefined || v === null || v === '') ? NaN : Number(v);
 const d = (o, k) => {
   const a = num(o[k + '_dollars']); if (a === a) return a;
@@ -907,9 +914,9 @@ async function manageBids(latest, fast) {
 const paperTot = () => { const r = S.paper.r || []; if (!S.paper.tot) S.paper.tot = { n: r.length, sum: Math.round(r.reduce((a, x) => a + x, 0) * 100) / 100, w: r.filter(x => x > 0).length }; return S.paper.tot; }; // all paper trades since the last reset (the saved list keeps only the latest ~50)
 const paperRec = () => { const t = paperTot(); return { n: t.n, sum: t.sum, w: t.w, avg: t.n ? t.sum / t.n : 0 }; };
 const paperRecent = (k = 50) => { const r = (S.paper.r || []).slice(-k); return r.length ? r.reduce((a, x) => a + x, 0) / r.length : 0; };
-const paperText = () => paperTextMain() + (CFG.LATE === 1 || LATE_VARIANTS.some(x => lateRec(x.k).n) ? `\n${lateLines()}\n${swLines()}` : '') + `\n${OT.lines()}`;
+const paperText = () => paperTextMain() + (CFG.LATE === 1 || LATE_VARIANTS.some(x => lateRec(x.k).n) ? `\n${lateLines()}\n${swLines()}\n${rcLines()}` : '') + `\n${OT.lines()}`;
 const paperTextMain = () => { const { n, sum, w, avg } = paperRec(), open = (S.paper.pos || []).length, bids = Object.keys(S.paper.bids || {}).length;
-  return `📄 PAPER ${CFG.PAPER === 1 ? 'TRADING ON (no real money)' : 'record'}\n🧾 ${n} graded · ${w}W·${n - w}L · ${sum >= 0 ? '+' : '−'}${money(Math.abs(sum))} (${avg >= 0 ? '+' : ''}${(avg * 100).toFixed(1)}¢ per contract)${S.paper.old ? `\n🗂 Before the 40¢ rule: ${S.paper.old.n} trades ${S.paper.old.sum >= 0 ? '+' : '−'}${money(Math.abs(S.paper.old.sum))}` : ''}\n⏳ ${open} open · ${bids} bids waiting\n🎯 Goes live after ${CFG.PAPER_PROVE_N}+ trades averaging +${Math.round(CFG.PAPER_PROVE_EDGE * 100)}¢ or better${n ? ` — now ${Math.max(0, CFG.PAPER_PROVE_N - n)} to go` : ''}`; };
+  return `📄 PAPER ${CFG.PAPER === 1 ? 'TRADING ON (no real money)' : 'record'}\n🧾 ${n} graded · ${w}W·${n - w}L · ${sum >= 0 ? '+' : '−'}${money(Math.abs(sum))} (${avg >= 0 ? '+' : ''}${(avg * 100).toFixed(1)}¢ per contract)${S.paper.old ? `\n🗂 Before the 40¢ rule: ${S.paper.old.n} trades ${S.paper.old.sum >= 0 ? '+' : '−'}${money(Math.abs(S.paper.old.sum))}` : ''}\n⏳ ${open} open · ${bids} bids waiting\n🎯 Goes live after ${CFG.PAPER_PROVE_N}+ trades averaging +${Math.round(CFG.PAPER_PROVE_EDGE * 100)}¢ or better and clear of luck (record minus 2×30¢/√trades above 0; now ${swScore(paperRec()) >= 0 ? '+' : '−'}${Math.abs(swScore(paperRec()) * 100).toFixed(1)}¢)${n && n < CFG.PAPER_PROVE_N ? ` — at least ${CFG.PAPER_PROVE_N - n} more trades` : ''}`; };
 function paperOpen(o) { S.paper.pos = (S.paper.pos || []).concat([o]).slice(-60); if (S.win[o.ev]) S.win[o.ev].traded = { side: o.side, px: o.px, n: 1, paper: true }; }
 // ---------- "buy the winner" late-entry tests (Brad, 11/23) ----------
 // On every 15-min market, wait until the 12th minute, then paper-buy whichever side is winning.
@@ -944,7 +951,7 @@ const lateState = () => { const L = (S.paper.late = S.paper.late || {}); L.v = L
   const LV = (L.live = L.live || {}); LV.pos = LV.pos || []; LV.n = LV.n || 0; LV.w = LV.w || 0; LV.sum = LV.sum || 0; LV.cost = LV.cost || 0; // real-money 12th-minute test
   return L; };
 // what goes in the pinned settings: totals + recent results + open positions (the "seen" map stays in memory — it made the save too big for Telegram)
-const lateBlob = (keep = 30, withSw = true) => { const L = lateState(); return { v: Object.fromEntries(LATE_VARIANTS.map(x => { const V = L.v[x.k]; return [x.k, { n: V.n, w: V.w, sum: V.sum, nw: V.nw, cs: V.cs.slice(-4), b: V.b, ...(V.verdict ? { verdict: V.verdict } : {}), ...(V.miss ? { miss: V.miss } : {}), ...(V.xn ? { xn: V.xn, xs: V.xs } : {}), r: x.mem ? [] : V.r.slice(-keep), pos: x.mem ? [] : V.pos.map(o => ({ t: o.t, ev: o.ev, side: o.side, px: o.px, c: o.c, ...(o.f !== undefined ? { f: o.f } : {}), ...(o.rk !== undefined ? { rk: o.rk } : {}) })) }]; })), f: L.f, ...(L.ch ? { ch: L.ch } : {}), ...(L.bn ? { bn: L.bn } : {}), ...(L.arb ? { arb: { day: L.arb.day, n: L.arb.n, best: L.arb.best } } : {}), ...(withSw && SWEEP.some(x => L.sw && L.sw[x.k] && (L.sw[x.k].n || L.sw[x.k][0])) ? { sw: swBlob() } : {}), ...(L.gv ? { gv: Array.isArray(L.gv) ? L.gv : [L.gv.k, L.gv.n0, L.gv.s0, Math.round(L.gv.c0 * 100) / 100, L.gv.t || 0] } : {}), ...(L.hl ? { hl: L.hl } : {}), ...(L.wk ? { wk: { s: L.wk.s } } : {}), ...(L.wkDay ? { wkDay: L.wkDay } : {}), live: L.live, dA: L.dA || {}, hA: L.hA || {} }; };
+const lateBlob = (keep = 30, withSw = true) => { const L = lateState(); return { v: Object.fromEntries(LATE_VARIANTS.map(x => { const V = L.v[x.k]; return [x.k, { n: V.n, w: V.w, sum: V.sum, nw: V.nw, cs: V.cs.slice(-4), b: V.b, ...(V.verdict ? { verdict: V.verdict } : {}), ...(V.miss ? { miss: V.miss } : {}), ...(V.xn ? { xn: V.xn, xs: V.xs } : {}), r: x.mem ? [] : V.r.slice(-keep), pos: x.mem ? [] : V.pos.map(o => ({ t: o.t, ev: o.ev, side: o.side, px: o.px, c: o.c, ...(o.f !== undefined ? { f: o.f } : {}), ...(o.rk !== undefined ? { rk: o.rk } : {}), ...(o.am ? { am: 1 } : {}), ...(o.rc !== undefined ? { rc: o.rc } : {}) })) }]; })), f: L.f, ...(L.ch ? { ch: L.ch } : {}), ...(L.bn ? { bn: L.bn } : {}), ...(L.arb ? { arb: { day: L.arb.day, n: L.arb.n, best: L.arb.best } } : {}), ...(withSw && SWEEP.some(x => L.sw && L.sw[x.k] && (L.sw[x.k].n || L.sw[x.k][0])) ? { sw: swBlob() } : {}), ...(L.gv ? { gv: Array.isArray(L.gv) ? L.gv : [L.gv.k, L.gv.n0, L.gv.s0, Math.round(L.gv.c0 * 100) / 100, L.gv.t || 0] } : {}), ...(L.hl ? { hl: L.hl } : {}), ...(L.wk ? { wk: { s: L.wk.s } } : {}), ...(L.wkDay ? { wkDay: L.wkDay } : {}), live: L.live, dA: L.dA || {}, hA: L.hA || {} }; };
 const lateRec = k => { const V = lateState().v[k], n = V.n, sum = V.sum, w = V.w; return { n, sum, w, avg: n ? sum / n : 0 }; };
 const LATE_WINDOWS = 50, LATE_PASS = 0.02; // verdict after 50 graded windows: passes at +2¢/contract or better
 const lateLine = x => { const { n, sum, w, avg } = lateRec(x.k), nw = lateState().v[x.k].nw; return `⏰ ${x.name} test: ${n} trades · ${w}W·${n - w}L · ${sum >= 0 ? '+' : '−'}${money(Math.abs(sum))} (${avg >= 0 ? '+' : ''}${(avg * 100).toFixed(1)}¢/contract) · ${Math.min(nw, LATE_WINDOWS)}/${LATE_WINDOWS} windows`; };
@@ -958,9 +965,19 @@ const SWEEP = [...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14].map(n => ({ k: 'e'
   ...[5, 10, 15, 20, 30, 40, 45, 50, 55].map(n => ({ k: 'q' + n, name: `hourly ${n}-min buy-in`, kind: 'h1', lo: 60 - n - 2, hi: 60 - n }))];
 const swState = () => { const L = lateState(); L.sw = L.sw || {}; return L.sw; };
 const swRec = k => { if (!SWEEP.some(x => x.k === k)) return null; const W = swState(); if (!W[k] || Array.isArray(W[k])) { const a = Array.isArray(W[k]) ? W[k] : []; W[k] = { n: a[0] || 0, w: a[1] || 0, sum: a[2] || 0, nw: a[3] || 0, lw: 0, b: [a[4] || 0, a[5] || 0, a[6] || 0, a[7] || 0], pos: [] }; } return W[k]; };
-const swBlob = () => Object.fromEntries(SWEEP.filter(x => swRec(x.k).n > 0).map(x => { const R = swRec(x.k); return [x.k, [R.n, R.w, R.sum, R.nw, ...R.b]]; })); // compact: the pinned settings must stay under Telegram's 4096
+const swBlob = () => ({ ...Object.fromEntries(SWEEP.filter(x => swRec(x.k).n > 0).map(x => { const R = swRec(x.k); return [x.k, [R.n, R.w, R.sum, R.nw, ...R.b]]; })), ...Object.fromEntries(RC_KEYS().filter(k => rcRec(k).n > 0).map(k => { const R = rcRec(k); return ['r_' + k, [R.n, R.w, R.sum, ...R.b]]; })) }); // compact: the pinned settings must stay under Telegram's 4096
 const SW_SD = 0.3; // per-contract spread of results at these prices (11/27 investigation)
 const swScore = R => R && R.n ? R.sum / R.n - 2 * SW_SD / Math.sqrt(R.n) : -1; // the record minus two "luck" margins: only a real edge stays above 0
+// real-money conditions (Brad 11/28 8:50 PM "Do what's needed"): each rule real money could follow is graded a second time the way real money would have bought it:
+// only leaders inside the real price band (latemin–latemax), no US weekday mornings (lateam), at most the 2 priced highest per side in a window (side2), minus a fill charge (slip).
+// The plain practice records keep counting everything as before; the weekly review judges rules only on these. Kept with the sweep totals (Neon; the pinned copy when there's room).
+const RC_KEYS = () => ['m12', 'm125', ...LATE_FILTERS.map(F => F.k), ...SWEEP.map(x => x.k)];
+const rcRec = k => { if (!RC_KEYS().includes(k)) return null; const W = swState(), id = 'r_' + k; if (!W[id] || Array.isArray(W[id])) { const a = Array.isArray(W[id]) ? W[id] : []; W[id] = { n: a[0] || 0, w: a[1] || 0, sum: a[2] || 0, b: [a[3] || 0, a[4] || 0, a[5] || 0, a[6] || 0] }; } return W[id]; };
+const rcAdd = (k, win, pnl) => { const R = rcRec(k); if (!R) return; const q = Math.round((pnl - CFG.SLIP) * 100) / 100; R.n += 1; R.w += win; R.sum = Math.round((R.sum + q) * 100) / 100; lateB(R, q); };
+const rcOk = o => o.px >= CFG.LATE_MIN - 1e-9 && o.px <= CFG.LATE_MAX + 1e-9 && !o.am;
+const rcTop = xs => xs.slice().sort((p, q) => q.px - p.px).slice(0, CFG.LATE_SIDE2 ? 2 : xs.length);
+const rcF = k => { const R = rcRec(k); return R && R.n ? `${R.n}·${R.sum / R.n >= 0 ? '+' : ''}${(R.sum / R.n * 100).toFixed(1)}¢` : '—'; };
+const rcLines = () => `🧾 Judged like real money (${Math.round(CFG.LATE_MIN * 100)}–${Math.round(CFG.LATE_MAX * 100)}¢${CFG.LATE_AM === 1 ? ', no weekday mornings' : ''}${CFG.LATE_SIDE2 ? ', max 2 per side' : ''}, −${Math.round(CFG.SLIP * 100)}¢ fill; trades·¢/contract): ${['m12', 'm125', ...LATE_FILTERS.map(F => F.k)].map(k => `${k} ${rcF(k)}`).join(' | ')}\n🧾 Buy-in minutes judged like real money: ${SWEEP.filter(x => x.kind === 'm15').map(x => `m${x.k.slice(1)} ${rcF(x.k)}`).join(' | ')}`;
 async function sweepEntry(m, mins, kind) {
   const xs = SWEEP.filter(x => x.kind === kind && mins >= x.lo && mins <= x.hi); if (!xs.length || S.paused || eventPause()) return;
   const yb = d(m, 'yes_bid'), ya = d(m, 'yes_ask'), na = d(m, 'no_ask'); if (!(ya > 0 && na > 0 && yb >= 0)) return;
@@ -969,7 +986,7 @@ async function sweepEntry(m, mins, kind) {
   for (const x of xs) { const R = swRec(x.k);
     if (R.pos.some(o => o.ev === m.event_ticker)) continue;
     if (px > CFG.LATE_MAX || (kind === 'm15' && px < CFG.LATE_MIN)) { R.pos.push({ ev: m.event_ticker, skip: 1, c }); continue; } // outside the band real money uses
-    R.pos.push({ t: m.ticker, ev: m.event_ticker, side, px, c }); log('SWEEP', x.k, m.ticker, side, px, `${mins.toFixed(1)} min left`);
+    R.pos.push({ t: m.ticker, ev: m.event_ticker, side, px, c, ...(kind === 'm15' && CFG.LATE_AM === 1 && usMorning() ? { am: 1 } : {}) }); log('SWEEP', x.k, m.ticker, side, px, `${mins.toFixed(1)} min left`);
     const fail = e => { log('LATE LIVE failed', m.ticker, e.message); return say(buyFailText(x.name, e)); };
     if (kind === 'm15' && x.k === champ) { if (CFG.LATE_SIDE2) (S.liveCand = S.liveCand || []).push({ m, side, px, name: x.name }); else await lateLive(m, side, px, x.name, lateSize()).catch(fail); }
     if (kind === 'h1' && L.hl === x.k) await lateLive(m, side, px, x.name).catch(fail); // a proven hourly buy-in time gets real money (weekly review)
@@ -978,12 +995,14 @@ async function sweepEntry(m, mins, kind) {
 async function sweepGrade() {
   const res = {}; let n = 0;
   for (const x of SWEEP) { const R = swRec(x.k);
+    if (x.kind === 'm15') { const byR = {}; for (const o of R.pos) if (!o.skip && o.rc === undefined && Date.now() > o.c + 3 * 60e3) (byR[o.c + '|' + o.side] = byR[o.c + '|' + o.side] || []).push(o); // real-money conditions: the 2 priced highest per side
+      for (const g of Object.values(byR)) { for (const o of g) o.rc = 0; for (const o of rcTop(g.filter(rcOk))) o.rc = 1; } }
     for (const o of R.pos.filter(o => Date.now() > o.c + 3 * 60e3)) {
       if (o.skip) { R.pos = R.pos.filter(y => y !== o); continue; }
       if (res[o.t] === undefined) { try { res[o.t] = String(((await kalshi('GET', `/markets/${o.t}`)).market || {}).result || '').toLowerCase(); } catch (e) { res[o.t] = ''; } }
       const r = res[o.t]; if (r !== 'yes' && r !== 'no') { if (Date.now() > o.c + 6 * 3600e3) R.pos = R.pos.filter(y => y !== o); continue; }
       const win = r === o.side ? 1 : 0, pnl = Math.round((win - o.px - 0.07 * o.px * (1 - o.px)) * 100) / 100;
-      R.n += 1; R.w += win; R.sum = Math.round((R.sum + pnl) * 100) / 100; lateB(R, pnl); const wk = Math.round(o.c / 60e3); if (wk !== R.lw) { R.lw = wk; R.nw += 1; } R.pos = R.pos.filter(y => y !== o); n++;
+      R.n += 1; R.w += win; R.sum = Math.round((R.sum + pnl) * 100) / 100; lateB(R, pnl); if (x.kind === 'h1' || o.rc) rcAdd(x.k, win, pnl); const wk = Math.round(o.c / 60e3); if (wk !== R.lw) { R.lw = wk; R.nw += 1; } R.pos = R.pos.filter(y => y !== o); n++;
     } }
   if (n) log('SWEEP GRADED', n);
 }
@@ -998,16 +1017,16 @@ const TIER_TXT = { 2: '1 contract per $7 (proven well)', 1: '1 contract per $10 
 function govCheck() { const G = govState(), t = govTier(); if (t === (G.t || 0)) return null; const was = G.t || 0; G.t = t; const r = govRec();
   return `${t > was ? '📈' : '📉'} BET SIZE ${t > was ? 'UP' : 'DOWN'}: real money on "${lateName(G.k)}" is ${r.sum >= 0 ? '+' : '−'}${money(Math.abs(r.sum))} over ${r.n} trades since it was chosen (${(r.roi * 100).toFixed(1)}% of money bet) → ${TIER_TXT[t]}.`; }
 function weeklyReview() { // Sundays 6 PM CT: real money moves to another rule only if it beats the current one beyond luck over hundreds of trades
-  const L = lateState(), G = govState(), cur = lateChamp(), sc = k => swScore(lateRecOf(k)), out = [];
-  const fast = LATE_FAST().map(x => ({ k: x.k, R: lateRecOf(x.k) })).filter(o => o.R && o.R.n >= 300).sort((a, b) => swScore(b.R) - swScore(a.R));
+  const L = lateState(), G = govState(), cur = lateChamp(), sc = k => swScore(rcRec(k)), out = []; // judged only on the real-money-conditions records (rcRec)
+  const fast = LATE_FAST().map(x => ({ k: x.k, R: rcRec(x.k) })).filter(o => o.R && o.R.n >= 300).sort((a, b) => swScore(b.R) - swScore(a.R));
   const best = fast[0]; let note = `🧠 Keeping real money on "${lateName(cur)}".`;
   if (best && best.k !== cur && sc(best.k) > sc(cur) + 0.002 && best.R.sum > 0) { L.ch = best.k; lateState().gv = { k: best.k, n0: L.live.n || 0, s0: L.live.sum || 0, c0: L.live.cost || 0, t: 0 }; log('LATE CHAMP weekly', cur, '->', best.k); note = `🔁 Real money moves to "${lateName(best.k)}" (${best.R.n} trades, ${(best.R.sum / best.R.n * 100).toFixed(1)}¢/contract — beats "${lateName(cur)}" beyond luck). Its real record starts fresh.`; }
-  const hb = SWEEP.filter(x => x.kind === 'h1').map(x => ({ k: x.k, R: swRec(x.k) })).filter(o => o.R.n >= 150 && swScore(o.R) > 0).sort((a, b) => swScore(b.R) - swScore(a.R))[0];
+  const hb = SWEEP.filter(x => x.kind === 'h1').map(x => ({ k: x.k, R: rcRec(x.k) })).filter(o => o.R.n >= 150 && swScore(o.R) > 0).sort((a, b) => swScore(b.R) - swScore(a.R))[0];
   if ((hb && hb.k) !== L.hl) { const was = L.hl; L.hl = hb ? hb.k : undefined; out.push(hb ? `⏱ Hourly: "${lateName(hb.k)}" proved itself (${hb.R.n} trades, ${(hb.R.sum / hb.R.n * 100).toFixed(1)}¢/contract) → real money buys it too.` : `⏱ Hourly: "${lateName(was)}" no longer proven → back to practice only.`); }
   const r = govRec(), top = fast.slice(0, 3).map((o, i) => `${i + 1}. ${lateName(o.k)}: ${o.R.n} trades · ${(o.R.sum / o.R.n * 100).toFixed(1)}¢/contract`).join('\n');
-  const em = SWEEP.filter(x => x.kind === 'm15').map(x => ({ x, R: swRec(x.k) })).filter(o => o.R.n >= 30).sort((a, b) => b.R.sum / b.R.n - a.R.sum / a.R.n)[0];
+  const em = SWEEP.filter(x => x.kind === 'm15').map(x => ({ x, R: rcRec(x.k) })).filter(o => o.R.n >= 30).sort((a, b) => b.R.sum / b.R.n - a.R.sum / a.R.n)[0];
   const wk = L.wk || {}; const weekPnl = Math.round(((L.live.sum || 0) - (wk.s ?? (L.live.sum || 0))) * 100) / 100; L.wk = { at: Date.now(), s: L.live.sum || 0 };
-  return `📅 WEEKLY REVIEW\n💵 Real 15-min money this week: ${weekPnl >= 0 ? '+' : '−'}${money(Math.abs(weekPnl))} (≈ ${money(Math.abs(weekPnl) / 7)}/day ${weekPnl >= 0 ? 'profit' : 'loss'}) · goal $150/day\n📏 Since "${lateName(G.k)}" was chosen: ${r.n} trades · ${r.sum >= 0 ? '+' : '−'}${money(Math.abs(r.sum))} (${(r.roi * 100).toFixed(1)}% of money bet) · bets: ${TIER_TXT[G.t || 0]}\n${note}\n🏆 Best 15-min rules (300+ trades, by record minus luck):\n${top || 'none with 300+ trades yet'}${em ? `\n⏱ Best buy-in minute so far: ${em.x.name} (${em.R.n} trades · ${(em.R.sum / em.R.n * 100).toFixed(1)}¢/contract)` : ''}${out.length ? '\n' + out.join('\n') : ''}`;
+  return `📅 WEEKLY REVIEW\n💵 Real 15-min money this week: ${weekPnl >= 0 ? '+' : '−'}${money(Math.abs(weekPnl))} (≈ ${money(Math.abs(weekPnl) / 7)}/day ${weekPnl >= 0 ? 'profit' : 'loss'}) · goal $150/day\n📏 Since "${lateName(G.k)}" was chosen: ${r.n} trades · ${r.sum >= 0 ? '+' : '−'}${money(Math.abs(r.sum))} (${(r.roi * 100).toFixed(1)}% of money bet) · bets: ${TIER_TXT[G.t || 0]}\n${note}\n🏆 Best 15-min rules judged like real money (300+ trades, record minus luck):\n${top || 'none with 300+ trades yet'}${em ? `\n⏱ Best buy-in minute so far: ${em.x.name} (${em.R.n} trades · ${(em.R.sum / em.R.n * 100).toFixed(1)}¢/contract)` : ''}${out.length ? '\n' + out.join('\n') : ''}`;
 }
 // self-learning switch (Brad 11/25): real 15-min money follows whichever rule has proven itself best lately; with none proven it follows the best long-run record (lateFallback; money stays on, Brad)
 const LATE_FAST = () => [...SWEEP.filter(x => x.kind === 'm15'), { k: 'm12', name: '12th-minute' }, { k: 'm125', name: '12½-minute' }, { k: 'm12b', name: '12th-min · bid 2¢ under' }, { k: 'm12x', name: '12th-min · sell early if it flips' }, ...LATE_FILTERS.map(F => ({ k: F.k, name: F.name, F }))]; // bid / sell-early: real resting bids and real selling built 11/25 evening (Brad: "Do what's needed"); like the others they only get real money after proving themselves
@@ -1025,7 +1044,8 @@ function practiceUpdate() { // Brad 11/27 9:51 PM: a clean Telegram — practice
   const best = LATE_VARIANTS.filter(x => !x.slow).map(x => ({ x, r: lateRec(x.k) })).sort((a, b) => b.r.avg - a.r.avg)[0], P = paperRec(), ot = OT.total();
   return `📄 UPDATE (every 3 h · more: /paper)\n${liveLine()}\n${champLine()}\n${benchLine()}\n` +
     `⏰ Best 15-min practice rule: ${best.x.name} ${f(best.r.sum)} over ${best.r.n} trades (${c(best.r.avg)}/contract)\n` +
-    (CFG.PAPER === 1 ? `🎯 Model bids (practice): ${P.n} trades ${f(P.sum)} (${c(P.avg)}/contract) — real money after ${CFG.PAPER_PROVE_N}+ trades at +${Math.round(CFG.PAPER_PROVE_EDGE * 100)}¢\n` : '') +
+    (CFG.PAPER === 1 ? `🎯 Model bids (practice): ${P.n} trades ${f(P.sum)} (${c(P.avg)}/contract) — real money after ${CFG.PAPER_PROVE_N}+ trades at +${Math.round(CFG.PAPER_PROVE_EDGE * 100)}¢ and clear of luck\n` : '') +
+    `🧾 "${lateName(lateChamp())}" judged like real money: ${rcF(lateChamp())} (trades·¢/contract)\n` +
     `🏟️ Weather/sports practice: ${f(ot)} — real money at +$${CFG.OT_GOAL > 0 ? CFG.OT_GOAL : 10}`;
 }
 const benchLine = () => { const b = benchedNow(); return `🪑 Benched now: ${b.length ? b.join(', ') : 'nothing (every coin and time of day is above −2¢/contract)'}`; };
@@ -1186,6 +1206,7 @@ async function lateEntry(m, mins, k, cond) {
     if (px > CFG.LATE_MAX) { log('LATE skip', x.k, m.ticker, side, 'price', px, '> max', CFG.LATE_MAX); continue; }
     const V = L.v[x.k], o = { t: m.ticker, ev: m.event_ticker, side, px, c: Date.parse(m.close_time), at: Date.now() };
     if (!x.slow) o.f = lateFlags(m, side, px, cond);
+    if (!x.slow && CFG.LATE_AM === 1 && usMorning()) o.am = 1; // real money sits these out (real-money-conditions records skip them too)
     if (x.k === 'm12') { const bid = lateBidPx(px); if (bid > 0) (L.bids = L.bids || {})[m.event_ticker] = { t: m.ticker, ev: m.event_ticker, side, bid, c: o.c }; // the "bid 2¢ under" test waits for a seller at this price
       const X = L.v.m12x; if (!X.pos.some(y => y.ev === m.event_ticker)) X.pos = X.pos.concat([{ t: m.ticker, ev: m.event_ticker, side, px, c: o.c, at: Date.now() }]).slice(-80); } // the "sell early" twin
     V.pos = V.pos.concat([o]).slice(-80);
@@ -1370,6 +1391,11 @@ async function lateGrade() {
       const byW = {}; for (const o of due) if (o.f !== undefined && o.rk === undefined) (byW[o.c + '|' + o.side] = byW[o.c + '|' + o.side] || []).push(o);
       for (const g of Object.values(byW)) { const all = V.pos.filter(o => o.c === g[0].c && o.side === g[0].side && o.f !== undefined), top = (xs) => xs.slice().sort((p, q) => q.px - p.px).slice(0, 2);
         for (const o of all) o.rk = 0; for (const o of top(all)) o.rk |= 8; for (const o of top(all.filter(o => (o.f & 7) === 7))) o.rk |= 16; } }
+    if (x.k === 'm12' || x.k === 'm125') { // real-money conditions (rcRec): rank each closed window once — in the real price band, not a weekday morning, the 2 priced highest per side
+      const byR = {}; for (const o of due) if (o.rc === undefined) (byR[o.c + '|' + o.side] = byR[o.c + '|' + o.side] || []).push(o);
+      for (const g of Object.values(byR)) { const all = V.pos.filter(o => o.c === g[0].c && o.side === g[0].side), ok = all.filter(rcOk);
+        for (const o of all) o.rc = 0; for (const o of rcTop(ok)) o.rc |= 1;
+        if (x.k === 'm12') LATE_FILTERS.forEach((F, i) => { for (const o of rcTop(ok.filter(o => o.f !== undefined && (o.f & F.need) === F.need))) o.rc |= 2 << i; }); } }
     for (const o of due) {
       let m; try { m = (await kalshi('GET', `/markets/${o.t}`)).market || {}; } catch (e) { continue; }
       const res = String(m.result || '').toLowerCase();
@@ -1377,6 +1403,7 @@ async function lateGrade() {
       let win = res === o.side ? 1 : 0, pnl = Math.round((win - o.px - 0.07 * o.px * (1 - o.px)) * 100) / 100; // taker fee included
       if (x.exit && o.xp !== undefined) { V.xn = (V.xn || 0) + 1; V.xs = Math.round(((V.xs || 0) + o.xp - pnl) * 100) / 100; pnl = o.xp; win = pnl > 0 ? 1 : 0; } // sold early: its sale is the result (and how it compared with holding)
       graded = true; V.r = V.r.concat([pnl]).slice(-100); V.n += 1; V.w += win; V.sum = Math.round((V.sum + pnl) * 100) / 100; V.pos = V.pos.filter(y => y !== o); lateB(V, pnl);
+      if (o.rc & 1) rcAdd(x.k, win, pnl); if (x.k === 'm12' && o.rc) LATE_FILTERS.forEach((F, i) => { if (o.rc & (2 << i)) rcAdd(F.k, win, pnl); }); // real-money-conditions records
       if (x.k === 'm12') { const B = bnState(), cn = bnCoin(o.t), bk = bnBlock(o.c - 3 * 60e3).k; bnAdd(B.c[cn] = B.c[cn] || [0, 0, 0, 0], pnl); bnAdd(B.t[bk] = B.t[bk] || [0, 0, 0, 0], pnl); } // score the coin and the time of day
       if (x.k === 'm12' && o.f !== undefined) for (const F of LATE_FILTERS) if ((o.f & F.need) === F.need && (!F.cap || (o.rk & F.cap))) { const R = L.f[F.k]; R.n += 1; R.w += win; R.sum = Math.round((R.sum + pnl) * 100) / 100; lateB(R, pnl); } // each filter's record: the m12 trades it would have taken
       { const wk = Math.round(o.c / 60e3); if (!V.cs.includes(wk)) { V.cs = V.cs.concat([wk]).slice(-10); V.nw += 1; } } // one count per 15-min window (all coins share its close minute)
@@ -1427,8 +1454,8 @@ async function paperGrade() {
   if (!lines.length) return;
   const { n, sum, avg } = paperRec();
   await (CFG.PAPER === 1 ? sayP : say)(`📄 PAPER RESULTS\n${lines.join('\n')}\n📊 Record: ${n} trades ${sum >= 0 ? '+' : '−'}${money(Math.abs(sum))} (${avg >= 0 ? '+' : ''}${(avg * 100).toFixed(1)}¢/contract)`);
-  if (CFG.PAPER === 1 && n >= CFG.PAPER_PROVE_N && avg >= CFG.PAPER_PROVE_EDGE && paperRecent() >= CFG.PAPER_PROVE_EDGE) {
-    CFG.PAPER = 0; await say(`✅ PAPER RECORD PROVEN: ${n} trades averaging +${(avg * 100).toFixed(1)}¢ per contract (last 50: +${(paperRecent() * 100).toFixed(1)}¢). Real trading is back ON (smallest sizes first). /set paper 1 to go back to practice.`);
+  if (CFG.PAPER === 1 && n >= CFG.PAPER_PROVE_N && avg >= CFG.PAPER_PROVE_EDGE && paperRecent() >= CFG.PAPER_PROVE_EDGE && swScore(paperRec()) > 0) { // Brad 11/28 8:50 PM: also clear of luck (record minus 2×30¢/√trades above 0)
+    CFG.PAPER = 0; await say(`✅ PAPER RECORD PROVEN: ${n} trades averaging +${(avg * 100).toFixed(1)}¢ per contract (last 50: +${(paperRecent() * 100).toFixed(1)}¢), clear of luck. Real trading is back ON (smallest sizes first). /set paper 1 to go back to practice.`);
   }
   await saveSettings().catch(() => {});
 }
@@ -1893,6 +1920,12 @@ async function onUpdate(u) {
   if (env.BOT_TEST === '1' && t === '/_govreset') { delete lateState().gv; govState(); return; }
   if (env.BOT_TEST === '1' && t === '/_gov') { const x = govCheck(); if (x) await say(x); return; }
   if (env.BOT_TEST === '1' && t === '/_weekly') { await say(weeklyReview()); return; }
+  if (env.BOT_TEST === '1' && t.startsWith('/_rc ')) { const k = t.split(' ')[1], R = rcRec(k); await say(R ? `RC ${k} n=${R.n} w=${R.w} sum=${R.sum.toFixed(2)}` : `RC ${k} none`); return; } // tests: a real-money-conditions record
+  if (env.BOT_TEST === '1' && t.startsWith('/_rcset ')) { const [, k, n, sum] = t.split(/\s+/), R = rcRec(k); Object.assign(R, { n: +n, w: Math.round(+n * 0.9), sum: +sum }); return; }
+  if (env.BOT_TEST === '1' && t === '/_longmsg') { await say(Array.from({ length: 120 }, (_, i) => `line ${i} ` + 'x'.repeat(50)).join('\n')); return; } // tests: a message over Telegram's limit
+  if (env.BOT_TEST === '1' && t === '/_lateposclear') { for (const x of LATE_VARIANTS) lateState().v[x.k].pos = []; for (const x of SWEEP) swRec(x.k).pos = []; return; } // tests: no leftover open practice positions
+  if (env.BOT_TEST === '1' && t.startsWith('/_papertot ')) { const [, n, sum] = t.split(/\s+/).map(Number); S.paper.tot = { n, sum, w: Math.round(n * 0.9) }; return; } // tests: model-bid practice record
+  if (env.BOT_TEST === '1' && t.startsWith('/_paperadd ')) { const [, tk0, side, px] = t.split(/\s+/), tk = tk0.toUpperCase(); S.paper.pos = (S.paper.pos || []).concat([{ t: tk, ev: tk.replace(/-[^-]+$/, ''), side, px: +px, c: Date.now() - 10 * 60e3, p: 0.5, kind: 'take' }]); return; }
   if (env.BOT_TEST === '1' && t === '/_lateblob') { await say(`LATEBLOB full:${!!lateBlob().sw} trimmed:${!!lateBlob(10, false).sw} last:${!!lateBlob(1, false).sw}`); return; }
   if (env.BOT_TEST === '1' && t === '/_schist') { await say(`SCHIST ${(S.sc.hist || []).length}`); return; }
   if (env.BOT_TEST === '1' && t.startsWith('/_dbfail ')) { DB.fail = t.endsWith(' 1'); return; }

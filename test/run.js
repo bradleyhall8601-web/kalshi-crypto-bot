@@ -48,7 +48,8 @@ const btn = (a, i = 0) => a.reply_markup.inline_keyboard[0][i].callback_data;
   ok(W.orders.length === 0, 'stranger cannot press Buy');
 
   console.log('\n3. Commands');
-  await send(post, '/help'); await wait(200); ok(/\/stats/.test(lastMsg().text) && /\/set/.test(lastMsg().text), '/help lists commands');
+  { const h0 = msgs().length; await send(post, '/help'); await wait(300); const h = msgs().slice(h0).map(m => m.text);
+    ok(h.some(x => /\/stats/.test(x)) && h.some(x => /\/set/.test(x)) && h.every(x => x.length <= 4096), '/help lists commands (in parts when over Telegram\'s 4096 limit)', h.map(x => x.length).join(',')); }
   await send(post, '/settings'); await wait(200); ok(/edge = 0.04/.test(lastMsg().text) && /day = 0/.test(lastMsg().text) && /reserve = 1/.test(lastMsg().text) && /markets = KXBTCD/.test(lastMsg().text), '/settings shows values');
   await send(post, '/set trade 3'); await wait(200); ok(/trade: 2 → 3/.test(lastMsg().text), '/set trade 3 works');
   await send(post, '/set trade 99999'); await wait(200); ok(/must be between/.test(lastMsg().text), '/set rejects out-of-range');

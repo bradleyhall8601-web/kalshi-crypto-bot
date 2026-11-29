@@ -55,7 +55,17 @@ W.shards = { 0: 0.66, 2: 0 }; // tiny real wallet: paper must not care
   console.log('\n3. Graded on real results; proven record switches real trading back on');
   await send('/scan'); await wait(5000);
   ok(msgs().some(m => /📄 PAPER RESULTS/.test(m) && /✅ BTC 15-min/.test(m) && /\+\$0\.55/.test(m)), 'paper result graded from Kalshi settlement', msgs().filter(m => /PAPER/.test(m)).join(' | '));
-  ok(msgs().some(m => /✅ PAPER RECORD PROVEN: 150 trades averaging \+3\.\d¢ per contract \(last 50: \+3\.\d¢\)/.test(m)), '150 trades at +3¢ (last 50 too) → goes live automatically', msgs().filter(m => /PROVEN/.test(m)).join(' | '));
+  ok(!msgs().some(m => /PAPER RECORD PROVEN/.test(m)), '150 trades at +3¢ is not clear of luck (Brad 11/28 8:50 PM: stricter test) → stays practice', msgs().filter(m => /PROVEN/.test(m)).join(' | '));
+  await send('/status'); await wait(400);
+  ok(/Mode: 📄 PAPER/.test(last()), 'still paper mode', last().split('\n')[1]);
+  await send('/paper'); await wait(300);
+  ok(/clear of luck \(record minus 2×30¢\/√trades above 0; now −?\d+\.\d¢\)/.test(last()), '/paper explains the luck test and where the record stands', last());
+
+  console.log('\n4. A record clear of luck switches real trading back on');
+  const tk2 = 'KXETH15M-OLD2-00'; W.markets[tk2] = { ticker: tk2, event_ticker: 'KXETH15M-OLD2', status: 'settled', result: 'yes', close_time: new Date(ago).toISOString(), keep: true };
+  await send('/_papertot 999 50'); await send('/_paperadd ' + tk2 + ' yes 0.60'); await wait(200);
+  for (let i = 0; i < 4 && !msgs().some(m => /PAPER RECORD PROVEN/.test(m)); i++) { await send('/scan'); await wait(4000); } // a background scan may hold the lock
+  ok(msgs().some(m => /✅ PAPER RECORD PROVEN: 1000 trades averaging \+5\.\d¢ per contract \(last 50: \+\d\.\d¢\), clear of luck/.test(m)), '1000 trades at +5¢ (last 50 +2¢ or better, record minus luck above 0) → goes live automatically', msgs().filter(m => /PROVEN/.test(m)).join(' | '));
   await send('/status'); await wait(400);
   ok(!/Mode: 📄 PAPER/.test(last()), 'real mode after proof', last().split('\n')[1]);
   console.log(`\nRESULT: ${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
