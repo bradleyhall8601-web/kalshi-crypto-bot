@@ -427,6 +427,15 @@ W.shards = { 0: 0.66, 2: 0 };
   await send('/_fasttick'); await wait(4000);
   ok(W.orders.slice(r16d).some(o => o.ticker === noon.ticker), '11 AM CT on a weekday: real buy as usual');
   delete W.markets[noon.ticker];
+  // 11/30 (COO): a coin can sit out real money (skipcoins) while practice keeps it
+  await send('/set skipcoins 128'); await wait(200);
+  const r16x = W.orders.length, nr = market('KXNEAR15M', 2.9, 0.85), zc = market('KXZEC15M', 2.9, 0.85); zc.close_time = nr.close_time;
+  await send('/_fasttick'); await wait(4500);
+  const o16x = W.orders.slice(r16x);
+  ok(!o16x.some(o => o.ticker === nr.ticker) && L('m12').pos.some(o => o.t === nr.ticker), 'skipcoins 128: no real NEAR buy, practice still takes it', JSON.stringify(o16x.map(o => o.ticker)));
+  ok(o16x.some(o => o.ticker === zc.ticker), 'skipcoins 128: ZEC still bought with real money', JSON.stringify(o16x.map(o => o.ticker)));
+  for (const m of [nr, zc]) delete W.markets[m.ticker];
+  await send('/set skipcoins 0'); await wait(200);
   // live 11/26: DOGE quoted 64¢ but filled at 56¢, NEAR 69¢ → 53¢ (the leader collapsed during the ~2 s account check; a buy limit has no floor). Re-check the book right before the order.
   await send('/_ctclock 13 1'); await wait(100);
   const r16e = W.orders.length, fall = market('KXETH15M', 2.9, 0.80), hold = market('KXXRP15M', 2.9, 0.80); hold.close_time = fall.close_time;
