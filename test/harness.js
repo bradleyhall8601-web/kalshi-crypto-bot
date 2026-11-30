@@ -42,8 +42,10 @@ global.fetch = async (url, o = {}) => {
   if (u.includes('api.telegram.org')) {
     const method = u.split('/').pop();
     W.tg.push({ method, body: b });
+    if (W.tgHang && method !== 'getChat') { const e = new Error('The operation was aborted due to timeout'); e.name = 'TimeoutError'; throw e; } // tests: Telegram not answering (11/29 7:13 PM)
     if (method === 'getChat' && W.chatFail > 0) { W.chatFail--; return J({ ok: false, description: 'Internal Server Error' }, 500); } // tests: Telegram down at boot
     if (method === 'getChat') return J({ ok: true, result: W.pinned ? { pinned_message: { message_id: W.pinnedId, text: W.pinned } } : {} });
+    if (method === 'editMessageText' && W.editGone && b.message_id !== W.pinnedId) return J({ ok: false, description: 'Bad Request: message to edit not found' }, 400); // tests: pinned settings deleted
     if (method === 'editMessageText' && b.message_id === W.pinnedId) { if (W.pinned === b.text) return J({ ok: false, description: 'Bad Request: message is not modified' }, 400); W.pinned = b.text; }
     if (method === 'sendMessage' && String(b.text).startsWith('⚙️ BOT SETTINGS')) { W.pinned = b.text; W.pinnedId = ++W.msgId; W.settingsSends = (W.settingsSends || 0) + 1; return J({ ok: true, result: { message_id: W.pinnedId } }); }
     if (method === 'getMe') return J({ ok: true, result: { username: 'test_bot' } });

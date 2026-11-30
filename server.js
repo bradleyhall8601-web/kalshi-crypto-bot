@@ -171,7 +171,9 @@ async function saveSettingsNow() {
   if (text.length > 4090) { blob.PAPERS = { ...blob.PAPERS, late: lateBlob(1, false) }; blob.LANES = Object.fromEntries(Object.entries(blob.LANES || {}).map(([k, v]) => [k, { ...v, r: (v.r || []).slice(-3) }])); blob.NPS = (blob.NPS || []).slice(-1); text = zip(); if (Date.now() - (S.trimLog || 0) > 3600e3) { S.trimLog = Date.now(); log('SETTINGS: recent-result lists trimmed to fit (no room)'); } } // last history-only trim: never settings, live records, positions or anchors
   if (Date.now() - (S.sizeLog || 0) > 3600e3 || (text.length > 4050 && Date.now() - (S.sizeLog || 0) > 300e3)) { S.sizeLog = Date.now(); log('SETTINGS SIZE', text.length, 'of 4096'); }
   if (text.length > 4090) { if (Date.now() - (S.bigWarn || 0) > 3600e3) { S.bigWarn = Date.now(); log('SETTINGS TOO BIG', text.length, 'chars — not saved'); say('⚠️ Settings too big to save — tell Claude.').catch(() => {}); } return; }
-  if (pinnedId) { const r = await tg('editMessageText', { chat_id: OWNER, message_id: pinnedId, text }); if (r.ok || /not modified/.test(r.error || '')) return; }
+  if (pinnedId) { const r = await tg('editMessageText', { chat_id: OWNER, message_id: pinnedId, text }); if (r.ok || /not modified/.test(r.error || '')) return;
+    // 11/29 7:13 PM: Telegram timed out and every failed edit posted a brand-new settings message (and a timed-out send can arrive several times) — flooding the chat. Post a new copy only when Telegram says the pinned one is really gone.
+    if (!/-> 400/.test(r.error || '') || !/not found|can't be edited|MESSAGE_ID_INVALID/i.test(r.error || '')) { S.saveMiss = (S.saveMiss || 0) + 1; if (Date.now() - (S.saveMissLog || 0) > 600e3) { S.saveMissLog = Date.now(); log('SETTINGS save skipped — Telegram not answering, will retry', S.saveMiss); } if (!S.saveRetryT) S.saveRetryT = setTimeout(() => { S.saveRetryT = null; saveSettings().catch(() => {}); }, env.BOT_TEST === '1' ? 300 : 60e3); return; } }
   const r = await tg('sendMessage', { chat_id: OWNER, text, disable_notification: true });
   if (r.ok) { pinnedId = r.result.message_id; await tg('pinChatMessage', { chat_id: OWNER, message_id: pinnedId, disable_notification: true }); }
 }
@@ -307,7 +309,9 @@ async function tg(method, payload, tries = 0) {
   catch (e) {
     if (/not modified/.test(e.message)) return { ok: false, error: e.message };
     // network blips ("fetch failed", timeouts) and 429/5xx get retried so a report isn't silently lost; other 4xx are real errors
-    if (tries < 3 && (!/-> \d{3}/.test(e.message) || /-> (429|5\d\d)/.test(e.message))) { await new Promise(r => setTimeout(r, (env.BOT_TEST === '1' ? 50 : 2000) * (tries + 1))); return tg(method, payload, tries + 1); }
+    // a timed-out send may already have been delivered: retrying sendMessage on a timeout posts the same message 2–4 times (11/29 7:13 PM), so only requests Telegram never got are resent
+    const ambiguous = /abort|timeout/i.test(e.message) && method === 'sendMessage';
+    if (tries < 3 && !ambiguous && (!/-> \d{3}/.test(e.message) || /-> (429|5\d\d)/.test(e.message))) { await new Promise(r => setTimeout(r, (env.BOT_TEST === '1' ? 50 : 2000) * (tries + 1))); return tg(method, payload, tries + 1); }
     log('telegram error', e.message); return { ok: false, error: e.message };
   }
 }
@@ -1050,8 +1054,8 @@ function weeklyReview() { // Sundays 6 PM CT: real money moves to another rule o
   if ((hb && hb.k) !== L.hl) { const was = L.hl; L.hl = hb ? hb.k : undefined; out.push(hb ? `⏱ Hourly: "${lateName(hb.k)}" proved itself (${hb.R.n} trades, ${(hb.R.sum / hb.R.n * 100).toFixed(1)}¢/contract) → real money buys it too.` : `⏱ Hourly: "${lateName(was)}" no longer proven → back to practice only.`); }
   const r = govRec(), top = fast.slice(0, 3).map((o, i) => `${i + 1}. ${lateName(o.k)}: ${o.R.n} trades · ${(o.R.sum / o.R.n * 100).toFixed(1)}¢/contract`).join('\n');
   const em = SWEEP.filter(x => x.kind === 'm15').map(x => ({ x, R: rcRec(x.k) })).filter(o => o.R.n >= 30).sort((a, b) => b.R.sum / b.R.n - a.R.sum / a.R.n)[0];
-  const wk = L.wk || {}; const weekPnl = Math.round(((L.live.sum || 0) - (wk.s ?? (L.live.sum || 0))) * 100) / 100; L.wk = { at: Date.now(), s: L.live.sum || 0 };
-  return `📅 WEEKLY REVIEW\n💵 Real 15-min money this week: ${weekPnl >= 0 ? '+' : '−'}${money(Math.abs(weekPnl))} (≈ ${money(Math.abs(weekPnl) / 7)}/day ${weekPnl >= 0 ? 'profit' : 'loss'}) · goal $150/day\n📏 Since "${lateName(G.k)}" was chosen: ${r.n} trades · ${r.sum >= 0 ? '+' : '−'}${money(Math.abs(r.sum))} (${(r.roi * 100).toFixed(1)}% of money bet) · bets: ${TIER_TXT[G.t || 0]}\n${note}\n🏆 Best 15-min rules judged like real money (300+ trades, record minus luck):\n${top || 'none with 300+ trades yet'}${em ? `\n⏱ Best buy-in minute so far: ${em.x.name} (${em.R.n} trades · ${(em.R.sum / em.R.n * 100).toFixed(1)}¢/contract)` : ''}${out.length ? '\n' + out.join('\n') : ''}`;
+  const wk = L.wk || {}, first = wk.s === undefined; const weekPnl = Math.round(((L.live.sum || 0) - (wk.s ?? (L.live.sum || 0))) * 100) / 100; L.wk = { at: Date.now(), s: L.live.sum || 0 };
+  return `📅 WEEKLY REVIEW\n💵 Real 15-min money this week: ${first ? 'first review — weekly total starts counting now' : `${weekPnl >= 0 ? '+' : '−'}${money(Math.abs(weekPnl))} (≈ ${money(Math.abs(weekPnl) / 7)}/day ${weekPnl >= 0 ? 'profit' : 'loss'})`} · goal $150/day\n📏 Since "${lateName(G.k)}" was chosen: ${r.n} trades · ${r.sum >= 0 ? '+' : '−'}${money(Math.abs(r.sum))} (${(r.roi * 100).toFixed(1)}% of money bet) · bets: ${TIER_TXT[G.t || 0]}\n${note}\n🏆 Best 15-min rules judged like real money (300+ trades, record minus luck):\n${top || 'none with 300+ trades yet'}${em ? `\n⏱ Best buy-in minute so far: ${em.x.name} (${em.R.n} trades · ${(em.R.sum / em.R.n * 100).toFixed(1)}¢/contract)` : ''}${out.length ? '\n' + out.join('\n') : ''}`;
 }
 // self-learning switch (Brad 11/25): real 15-min money follows whichever rule has proven itself best lately; with none proven it follows the best long-run record (lateFallback; money stays on, Brad)
 const LATE_FAST = () => [...SWEEP.filter(x => x.kind === 'm15'), { k: 'm12', name: '12th-minute' }, { k: 'm125', name: '12½-minute' }, { k: 'm12b', name: '12th-min · bid 2¢ under' }, { k: 'm12x', name: '12th-min · sell early if it flips' }, ...LATE_FILTERS.map(F => ({ k: F.k, name: F.name, F }))]; // bid / sell-early: real resting bids and real selling built 11/25 evening (Brad: "Do what's needed"); like the others they only get real money after proving themselves
