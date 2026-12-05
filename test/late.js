@@ -136,6 +136,12 @@ W.shards = { 0: 0.66, 2: 0 };
   const big = W.orders.slice(r3).find(o => o.ticker === g2.ticker), open7 = 2 * 0.81 + 0.03;
   ok(big && Number(big.count) * 0.81 <= 0.6 * (10 + open7) - open7 + 1e-9 && Number(big.count) >= 1, 'never more than 60% of the money in open bets', JSON.stringify(big));
   ok(W.pinned.length <= 4096, `still fits Telegram's limit (${W.pinned.length} chars)`);
+  // 12/5 COO: maxbet caps contracts per real bet until the rule in use beats luck
+  await send('/set maxbet 2'); await wait(200); W.shards[0] = 100; W.shards[2] = 0; const r3c = W.orders.length;
+  const g3 = market('KXSOL15M', 2.9, 0.80); await send('/_fasttick'); await wait(3500);
+  const capd = W.orders.slice(r3c).find(o => o.ticker === g3.ticker);
+  ok(capd && Number(capd.count) === 2, 'maxbet 2: a $100 account with lateper 1 still buys only 2 contracts (rule not proven)', JSON.stringify(capd));
+  await send('/set maxbet 0'); await send('/set lateper 15'); await wait(200); delete W.markets[g3.ticker];
 
   console.log('\n9. Hourly + daily: strike nearest the opening price, buy the leader with 12 min left; real money only after passing');
   const ladder = (ev, mins, mids) => mids.map((mid, i) => { const t = `${ev}-T${60000 + i * 500}`; const m = { ticker: t, event_ticker: ev, close_time: new Date(Date.now() + mins * 60e3).toISOString(), floor_strike: 60000 + i * 500, strike_type: 'greater_or_equal',
