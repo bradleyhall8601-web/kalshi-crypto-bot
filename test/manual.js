@@ -39,6 +39,16 @@ W.positions.push({ ticker: 'KXSOLD-MAN2-T70', position_fp: '1.00', market_exposu
   await until(() => (pinned().MANA || {}).n === 1, 8000);
   ok((pinned().MANA || {}).n === 1 && Math.abs((pinned().MANA || {}).pnl - 1.59) < 1e-9, 'all-time tally saved (survives restarts)', JSON.stringify(pinned().MANA));
 
+  console.log('\n2. A winning settlement whose revenue is missing is still paid (12/4 9:15 PM: 25 YES won, reported as a −$3.93 loss)');
+  W.orderList.push({ order_id: 'm3', client_order_id: '' });
+  W.fills.push({ order_id: 'm3', ticker: 'KXBTC15M-MAN3-15', outcome_side: 'yes', action: 'buy', count_fp: '25.00', yes_price_dollars: '0.1560', no_price_dollars: '0.8440', fee_cost: '0.0300', ts: now - 300 });
+  const n2 = msgs().length;
+  W.settlements.push({ ticker: 'KXBTC15M-MAN3-15', settled_time: new Date(Date.now() + 1000).toISOString(), market_result: 'yes', revenue: 0, yes_total_cost: 390, no_total_cost: 0, fee_cost: '0.03', yes_count_fp: '25.00', no_count_fp: '0.00' });
+  for (let i = 0; i < 4 && !msgs().slice(n2).some(m => /BTC 15-min/.test(m)); i++) { await send('/_acct2'); await wait(2500); }
+  const r2 = msgs().slice(n2).find(m => /BTC 15-min/.test(m)) || '';
+  ok(/🏆 WIN \+\$21\.07 · BTC 15-min[^\n]*✋ your bet/.test(r2), 'the 25 winning contracts are paid out: WIN +$21.07, not a loss', r2);
+  ok(/✋ yours today 2W·0L \+\$22\.66/.test(r2), 'your tally today counts it as a win', r2);
+
   console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.log('TEST CRASH', e); process.exit(1); });

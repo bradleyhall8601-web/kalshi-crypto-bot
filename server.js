@@ -151,7 +151,7 @@ let saveChain = Promise.resolve();
 function saveSettings() { saveChain = saveChain.then(saveSettingsNow, saveSettingsNow); return saveChain; }
 async function saveSettingsNow() {
   if (!OWNER || !S.settingsReady || S.standby) return; // never overwrite saved records with defaults, or from a copy that has been replaced
-  const blob = {}; for (const x of Object.values(SETTINGS)) blob[x.key] = CFG[x.key]; blob.SERIES = CFG.SERIES; blob.manualLock = S.manualLock; blob.paused = S.paused; blob.v = 31; if (S.manAll) blob.MANA = S.manAll; blob.OWNER = { id: BOOT.id, at: BOOT.at }; blob.REST = S.rest; blob.PAPERS = { r: S.paper.r, tot: S.paper.tot, pos: S.paper.pos, bids: S.paper.bids, since: S.paper.since, old: S.paper.old, late: lateBlob() }; blob.LANES = S.lanes; blob.CALFIT = S.cal; blob.SC = S.sc; blob.LED = S.led; blob.SETL = S.setlTs; blob.LRN = S.learn; blob.NPS = (S.pauseStories || []).slice(-30); blob.OT = OT.blob(); // stories already paused for survive restarts; weather/sports practice records
+  const blob = {}; for (const x of Object.values(SETTINGS)) blob[x.key] = CFG[x.key]; blob.SERIES = CFG.SERIES; blob.manualLock = S.manualLock; blob.paused = S.paused; blob.v = 32; if (S.manAll) blob.MANA = S.manAll; blob.OWNER = { id: BOOT.id, at: BOOT.at }; blob.REST = S.rest; blob.PAPERS = { r: S.paper.r, tot: S.paper.tot, pos: S.paper.pos, bids: S.paper.bids, since: S.paper.since, old: S.paper.old, late: lateBlob() }; blob.LANES = S.lanes; blob.CALFIT = S.cal; blob.SC = S.sc; blob.LED = S.led; blob.SETL = S.setlTs; blob.LRN = S.learn; blob.NPS = (S.pauseStories || []).slice(-30); blob.OT = OT.blob(); // stories already paused for survive restarts; weather/sports practice records
   if (DB.on && DB.loaded) { const late = (blob.PAPERS && blob.PAPERS.late) || {}; dbQueue({ sw: late.sw || null, otp: (blob.OT && blob.OT.p) || [], schist: (S.sc && S.sc.hist) || [], lrn: blob.LRN || null });
     if (dbHealthy()) { const l2 = { ...late }; delete l2.sw; blob.PAPERS = { ...blob.PAPERS, late: l2 }; if (blob.OT && blob.OT.p) blob.OT = OT.blob(false); if (blob.SC) blob.SC = { ...blob.SC, hist: [] }; delete blob.LRN; blob.DBX = 1; } } // that history lives in Neon (dbLoad fills it back)
   const J = () => JSON.stringify(blob, (k, v) => typeof v === 'number' && !Number.isInteger(v) ? Math.round(v * 1e4) / 1e4 : v); // 11/30: float noise (0.41818181818181815) filled the 4,096-char message (4,089 at 10:48 AM) — 4 decimals is plenty
@@ -437,13 +437,21 @@ const manToday = () => { const t0 = startOfTodayCT(); return Object.entries(MAN.
 const manLine = (prefix = '✋ Your own bets') => { const L = S.led, n = (L.mw || 0) + (L.ml || 0), A = S.manAll || { n: 0, w: 0, pnl: 0 }, td = manToday(), open = (MAN.open || []);
   if (!MAN.ok || (!td.length && !n && !open.length && !A.n)) return '';
   return `${prefix} (not in the bot's limits): today ${td.length} bet${td.length === 1 ? '' : 's'} · ${money(td.reduce((a, [, x]) => a + x.cost, 0))} in${n ? ` · settled ${L.mw || 0}W·${L.ml || 0}L ${(L.mpnl || 0) >= 0 ? '+' : '−'}${money(Math.abs(L.mpnl || 0))}` : ''}${open.length ? ` · ${open.length} open (${money(open.reduce((a, tk) => a + ((MAN.t[tk] || {}).cost || 0), 0))})` : ''}${A.n ? ` · all-time ${A.w}W·${A.n - A.w}L ${A.pnl >= 0 ? '+' : '−'}${money(Math.abs(A.pnl))}` : ''}`; };
+// 12/4 9:15 PM: Brad's hand-placed BTC YES won (cash +$25.49) but was reported "LOSS −$3.93" — Kalshi's settlement record carried no revenue for it. When the
+// revenue is missing or zero but the record shows contracts on the winning side, pay those out at $1 each (log it so the raw record can be checked).
+const settleRevSeen = new Set();
+function settleRev(s) { const rev = d(s, 'revenue'), res = String(s.market_result || s.result || '').toLowerCase();
+  const win = res === 'yes' ? cnt(s, 'yes_count') : res === 'no' ? cnt(s, 'no_count') : 0;
+  if ((rev > 0) || !(win > 0)) return rev === rev ? rev : 0;
+  const tk = s.ticker || s.market_ticker; if (!settleRevSeen.has(tk)) { settleRevSeen.add(tk); log('SETTLE REVENUE MISSING — paid from winning contracts', tk, win, JSON.stringify(s).slice(0, 600)); }
+  return win; }
 async function accountRaw() {
   const b = await kalshi('GET', '/portfolio/balance');
   const cash = d(b, 'balance');
   // realized profit = settled payouts minus what those positions cost, since START_TS
   const settles = await pageAll(`/portfolio/settlements?min_ts=${START_TS}`, 'settlements');
   let profit = 0;
-  const pnlOf = s => d(s, 'revenue') - (d(s, 'yes_total_cost') || 0) - (d(s, 'no_total_cost') || 0) - (d(s, 'fee_cost') || 0);
+  const pnlOf = s => settleRev(s) - (d(s, 'yes_total_cost') || 0) - (d(s, 'no_total_cost') || 0) - (d(s, 'fee_cost') || 0);
   const LVx = S.paper && S.paper.late && S.paper.late.live, soldT = (LVx && LVx.soldT) || [];
   const emptySold = s => soldT.includes(s.ticker || s.market_ticker) && !(cnt(s, 'yes_count') > 0) && !(cnt(s, 'no_count') > 0); // fully sold before the close: its result was booked at the sale
   for (const s of settles) if (!emptySold(s) && !settleIncomplete(s)) profit += pnlOf(s);
@@ -453,6 +461,13 @@ async function accountRaw() {
   if (!(S.setlTs > 0)) S.setlTs = Math.max(Date.now(), ...settles.map(stime)); // first boot: don't replay history
   const fresh = settles.filter(x => stime(x) > S.setlTs).sort((x, y) => stime(x) - stime(y));
   if (fresh.length) S.setlTs = stime(fresh[fresh.length - 1]); // claim them NOW, before any await: two scans checking the account at once both reported 12:45 PM's results and counted them twice (live 11/25)
+  // one-time correction of Brad's 12/4 9:15 PM BTC bet, already booked as a loss before settleRev existed
+  if (S.manAll && !S.manAll.fx) { const x = settles.find(z => (z.ticker || z.market_ticker) === 'KXBTC15M-26DEC042215-15'), was = x ? d(x, 'revenue') : NaN;
+    if (x && !(was > 0) && settleRev(x) > 0) { const delta = settleRev(x) - (was === was ? was : 0), L = S.led, A = S.manAll, pl = pnlOf(x);
+      if (String(L.day) === String(startOfTodayCT())) { L.pnl = Math.round((L.pnl + delta) * 100) / 100; L.l = Math.max(0, L.l - 1); L.w++; L.ml = Math.max(0, (L.ml || 0) - 1); L.mw = (L.mw || 0) + 1; L.mpnl = Math.round(((L.mpnl || 0) + delta) * 100) / 100; L.best = Math.max(L.best, pl); }
+      A.w += 1; A.pnl = Math.round((A.pnl + delta) * 100) / 100; A.fx = 1; saveSettings();
+      say(`🔧 CORRECTION — your BTC 15-min bet (9:15 PM CT) WON ${money(pl)}, it was not a loss. Kalshi's record left out the payout; the bot now pays winning contracts out itself. 📊 Account today ${L.w}W·${L.l}L ${L.pnl >= 0 ? '+' : '−'}${money(Math.abs(L.pnl))}`); }
+    else if (x || Date.now() > Date.parse('2026-12-06')) { S.manAll.fx = 1; } }
   const setl = [];
   if (fresh.length) await manualScan(true).catch(e => log('manual scan failed', e.message)); // which of these were placed by hand
   for (const x of fresh) {
