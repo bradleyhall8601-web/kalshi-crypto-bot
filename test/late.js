@@ -605,6 +605,7 @@ W.shards = { 0: 0.66, 2: 0 };
     delete W.markets[a.ticker]; delete W.markets[b.ticker]; }
   await send('/paper'); await wait(400);
   ok(/🧾 Judged like real money \(80–97¢, no weekday mornings, max 2 per side, −1¢ fill/.test(last()) && /🧾 Buy-in minutes judged like real money: m1 /.test(last()), '/paper shows the real-money-conditions records', (last().match(/🧾[^\n]*/g) || []).join(' || '));
+  { const m = last().match(/🔗 Crypto combos[^\n]*2-leg (\d+)·(\d+)W·([+−])\$([\d.]+)/); ok(m && +m[1] >= 1 && +m[2] >= 1, '/paper shows the crypto combo practice record (2-leg combo of the window\'s real-money picks)', (last().match(/🔗[^\n]*/) || [''])[0]); }
   ok(last().length < 4096, '/paper still fits one Telegram message', String(last().length));
   { await send('/_champ m12'); await send('/_rcset m12 400 0'); await send('/_rcset cap 400 20'); await wait(100); const c0 = msgs().length; await send('/_weekly'); await wait(300);
     ok(msgs().slice(c0).some(m => /moves to "12th-min · max 2 per side"/.test(m) && /judged like real money/.test(m)), 'weekly review picks rules on the real-money records (400 trades at +5¢ beats luck and the current rule)', msgs().slice(c0).join(' | '));
