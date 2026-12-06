@@ -1146,6 +1146,23 @@ async function realStats(sinceTs) {
   return { rows, tot: g(() => 'all').all || { n: 0, c: 0, w: 0, pl: 0 }, px: g(pb), coin: g(r => r.coin), hour: g(hb), size: g(r => r.n > 1 ? '2+ contracts' : '1 contract') };
 }
 if (env.BOT_TEST !== '1') setTimeout(() => realStats(Math.floor(Date.now() / 1000) - 7 * 86400).then(R => log('REALSTATS', JSON.stringify({ days: 7, tot: R.tot, px: R.px, coin: R.coin, hour: R.hour, size: R.size }))).catch(e => log('REALSTATS failed', e.message)), 90e3); // after each start: the real record by price/coin/time/size, for the checks
+// 12/5 Brad: "pull a FULL REPORT from the start" — every Kalshi settlement since the account began, by kind, day (CT), and for 15-min by price/coin
+async function allStats() {
+  const st = await pageAll('/portfolio/settlements', 'settlements'), rows = [];
+  const LVx = S.paper && S.paper.late && S.paper.late.live, soldT = (LVx && LVx.soldT) || [];
+  for (const x of st) {
+    const tk = String(x.ticker || x.market_ticker || ''), yc = cnt(x, 'yes_count'), nc = cnt(x, 'no_count'), n = yc + nc;
+    if (!(n > 0) && soldT.includes(tk)) continue; if (settleIncomplete(x)) continue;
+    const cost = (d(x, 'yes_total_cost') || 0) + (d(x, 'no_total_cost') || 0), pl = settleRev(x) - cost - (d(x, 'fee_cost') || 0), t = Date.parse(x.settled_time || 0) || 0;
+    const m15 = tk.match(/^KX([A-Z]+)15M-/), kind = MAN.t[tk] ? 'hand' : m15 ? '15m' : /^KX(BTC|ETH|SOL|XRP|DOGE|BNB|HYPE|NEAR|ZEC)/.test(tk) ? 'crypto hr/day' : /^KXHIGH/.test(tk) ? 'weather' : /^KX(NCAA|NBA|NFL|NHL|MLB|EPL|UFC|MLS)/.test(tk) ? 'sports' : 'other';
+    const day = new Intl.DateTimeFormat('en-CA', { timeZone: CFG.TZ }).format(new Date(t - 5 * 60000));
+    rows.push({ kind, coin: m15 ? m15[1] : '', n, px: n ? cost / n : 0, pl, cost, day });
+  }
+  const g = (rs, key) => { const o = {}; for (const r of rs) { const k = key(r); const a = o[k] = o[k] || { n: 0, c: 0, w: 0, pl: 0 }; a.n++; a.c += r.n; if (r.pl > 0) a.w++; a.pl = Math.round((a.pl + r.pl) * 100) / 100; } return o; };
+  const m = rows.filter(r => r.kind === '15m'), pb = r => r.px < 0.8 ? 'under 80¢' : r.px < 0.9 ? '80–89¢' : r.px < 0.95 ? '90–94¢' : r.px < 0.97 ? '95–96¢' : '97¢+';
+  return { n: rows.length, first: rows.reduce((a, r) => (a && a < r.day ? a : r.day), ''), tot: g(rows, () => 'all').all, kind: g(rows, r => r.kind), day: g(rows, r => r.day), px15: g(m, pb), coin15: g(m, r => r.coin), size15: g(m, r => r.n > 1 ? '2+' : '1') };
+}
+if (env.BOT_TEST !== '1') setTimeout(() => allStats().then(A => log('ALLSTATS', JSON.stringify(A))).catch(e => log('ALLSTATS failed', e.message)), 120e3);
 function realStatsText(R, days) {
   const line = (k, a) => `${k}: ${a.n} · ${Math.round(a.w / a.n * 100)}% won · ${a.pl >= 0 ? '+' : '−'}${money(Math.abs(a.pl))} (${a.pl >= 0 ? '+' : ''}${(a.pl / a.c * 100).toFixed(1)}¢/contract)`;
   const sec = (title, o, order) => `${title}\n` + (order || Object.keys(o).sort((x, y) => o[y].pl - o[x].pl)).filter(k => o[k]).map(k => (o[k].pl >= 0 ? '🟢 ' : '🔴 ') + line(k, o[k])).join('\n');
@@ -2011,6 +2028,7 @@ async function onUpdate(u) {
     const ev = eventPause();
     return say(`📰 News watch (${S.newsSources || '…'} sources live)\n${ev ? `⏸ Paused: ${ev}` : '▶️ No event pause'}\n` + (S.newsLog.length ? S.newsLog.slice(0, 6).map(x => `• ${x.level === 'critical' ? '🚨' : x.level === 'macro' ? '🏛' : x.level.startsWith('critical') ? '⚠️' : x.level.startsWith('macro') ? '🏦' : '📊'} ${x.title.slice(0, 110)}`).join('\n') : 'No market-moving headlines since start.'));
   }
+  if (t.startsWith('/allstats')) { try { const A = await allStats(); log('ALLSTATS', JSON.stringify(A)); const f = (k, a) => `${a.pl >= 0 ? '🟢' : '🔴'} ${k}: ${a.n} · ${a.w}W · ${a.pl >= 0 ? '+' : '−'}${money(Math.abs(a.pl))}`; return say(`📊 ALL-TIME (every settlement since ${A.first})\n` + (A.tot ? f('All', A.tot) : 'none') + '\n\nBy kind\n' + Object.entries(A.kind).map(([k, a]) => f(k, a)).join('\n') + '\n\nBy day\n' + Object.keys(A.day).sort().map(k => f(k, A.day[k])).join('\n') + '\n\n15-min by price\n' + Object.entries(A.px15).map(([k, a]) => f(k, a)).join('\n')); } catch (e) { return say(`⚠️ /allstats failed: ${String(e.message).slice(0, 200)}`); } }
   if (t.startsWith('/realstats')) { const days = Math.min(30, Math.max(1, parseInt(t.split(/\s+/)[1], 10) || 7)); try { const R = await realStats(Math.floor(Date.now() / 1000) - days * 86400); log('REALSTATS', JSON.stringify({ days, tot: R.tot, px: R.px, coin: R.coin, hour: R.hour, size: R.size })); return say(realStatsText(R, days)); } catch (e) { return say(`⚠️ /realstats failed: ${String(e.message).slice(0, 200)}`); } }
   if (t.startsWith('/report')) { try { await account(true); } catch (e) {} await rollDay(String(startOfTodayCT())); return say(dayReport(S.led, 'TODAY SO FAR')); }
   if (t.startsWith('/why')) {
@@ -2042,7 +2060,7 @@ async function onUpdate(u) {
   if (t.startsWith('/paper')) return say(paperText());
   if (t.startsWith('/bids')) { const r = Object.values(S.rest || {}); return say(r.length ? `📋 Resting limit bids (${money(restingCost())} reserved):\n` + r.map(o => `• ${label(o.t)} ${o.side.toUpperCase()} ${o.n} @ ${cents(o.q)} · win chance ${Math.round(o.p * 100)}%${o.filled ? ` · ${o.filled} filled` : ''}`).join('\n') : `📋 No resting bids right now. Limit bids: ${CFG.MAKER === 1 ? 'ON' : 'OFF (/set maker 1)'}`); }
   if (t.startsWith('/settings')) return say('⚙️ Current settings\n' + settingsText() + '\n\nChange one: /set trade 3\nCoins: /set coins all  (or btc,eth,sol,…)');
-  if (t.startsWith('/help')) return say('Commands\n/claude <anything> – talk to Claude (or just type)\n/status – money & mode\n/stats – is the bot predicting well?\n/settings – see all settings\n/set <name> <value> – change one live\n/scan – scan right now\n/pause /resume\n/lock – stay in confirm mode\n/auto – allow auto-trading\n/auto15 on|off – auto-trade 15-min markets\n/why – why it is or is not trading 15-min markets now\n/report – today: trades, wins, losses, P&L\n/realstats [days] – real 15-min results by price, coin, time and size\n/news – market-moving headlines + pauses\n/research – what the self-test learned\n/coins – which coins & markets are live\n/learn – self-learning results per market\n/bids – resting limit bids\n/paper – practice-trading record\n/rollback – undo the last code change\n\nSettings you can change:\n' + Object.entries(SETTINGS).map(([n, x]) => `${n} – ${x.desc}`).join('\n') + '\ncoins – btc,eth,sol,xrp,doge,bnb,hype,near,zec (or all)');
+  if (t.startsWith('/help')) return say('Commands\n/claude <anything> – talk to Claude (or just type)\n/status – money & mode\n/stats – is the bot predicting well?\n/settings – see all settings\n/set <name> <value> – change one live\n/scan – scan right now\n/pause /resume\n/lock – stay in confirm mode\n/auto – allow auto-trading\n/auto15 on|off – auto-trade 15-min markets\n/why – why it is or is not trading 15-min markets now\n/report – today: trades, wins, losses, P&L\n/realstats [days] – real 15-min results by price, coin, time and size\n/allstats – every settled bet since the start, by kind, day and price\n/news – market-moving headlines + pauses\n/research – what the self-test learned\n/coins – which coins & markets are live\n/learn – self-learning results per market\n/bids – resting limit bids\n/paper – practice-trading record\n/rollback – undo the last code change\n\nSettings you can change:\n' + Object.entries(SETTINGS).map(([n, x]) => `${n} – ${x.desc}`).join('\n') + '\ncoins – btc,eth,sol,xrp,doge,bnb,hype,near,zec (or all)');
   if (t.startsWith('/set')) { if (!S.settingsReady) return say('⏳ My saved settings haven\'t loaded yet — send that again in a minute so it isn\'t lost.'); const [, name, raw] = t.split(/\s+/); return say(await applySetting(name, raw)); }
   if (t.startsWith('/rollback')) return rollback();
   if (t.startsWith('/claude') || !t.startsWith('/')) {

@@ -21,5 +21,8 @@ W.pinned = '⚙️ BOT SETTINGS (do not unpin)\n' + JSON.stringify({ v: 20, SERI
   await post({ message: { chat: { id: 42 }, text: '/realstats 3' } }); await wait(800);
   const rs = msgs().find(m => /REAL 15-MIN RESULTS/.test(m)) || '';
   ok(/All: 3 · 67% won/.test(rs) && /90–94¢: 1 · 0% won · −\$1\.85/.test(rs) && /60–69¢: 1 · 100% won · \+\$0\.34/.test(rs) && /2\+ contracts: 1/.test(rs) && !/MVE/.test(rs), '/realstats splits real 15-min results (combo bets and sold-before-close records left out)', rs);
+  await post({ message: { chat: { id: 42 }, text: '/allstats' } }); await wait(800);
+  const as = msgs().find(m => /ALL-TIME \(every settlement/.test(m)) || '';
+  ok(/All: 4 · 4W · \+\$1\.52/.test(as) && /15m: 3 · 3W · \+\$0\.53/.test(as) && /other: 1/.test(as) && /90–94¢: 1 · 1W · \+\$0\.15/.test(as), '/allstats covers every settlement by kind, day and price (missing revenue paid out)', as);
   console.log(`\nRESULT: ${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
 })();
