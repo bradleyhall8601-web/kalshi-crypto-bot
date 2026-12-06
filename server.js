@@ -1033,7 +1033,7 @@ const rcTop = xs => xs.slice().sort((p, q) => q.px - p.px).slice(0, CFG.LATE_SID
 // 12/5 Brad: "It should be able to do crypto COMBOS ASWELL". Kalshi combos (parlays) pay only if every leg wins; makers quote them by RFQ.
 // Practice first: each closed 15-min window, the real-money picks (band, top 2 per side) priced highest form a 2-leg and a 3-leg paper combo,
 // priced at the legs' prices multiplied plus a maker margin (CB_MARGIN, an estimate until real quotes are seen). Real money only after 300+ combos score above 0.
-const CB_MARGIN = 0.03, CB_KEYS = ['cb2', 'cb3'];
+const CB_MARGIN = 0.03, CB_KEYS = ['cb2', 'cb3', 'sd1'];
 const cbRec = k => { const W = swState(); if (!W[k] || Array.isArray(W[k])) { const a = Array.isArray(W[k]) ? W[k] : []; W[k] = { n: a[0] || 0, w: a[1] || 0, sum: a[2] || 0 }; } return W[k]; };
 function cbGrade(legs) { // legs: [{px, win}] of one closed window, real-money picks only
   const xs = legs.slice().sort((p, q) => q.px - p.px);
@@ -1042,7 +1042,7 @@ function cbGrade(legs) { // legs: [{px, win}] of one closed window, real-money p
 }
 const cbF = k => { const R = cbRec(k); return R.n ? `${R.n}·${R.w}W·${R.sum >= 0 ? '+' : '−'}${money(Math.abs(R.sum))} (${R.sum / R.n >= 0 ? '+' : ''}${(R.sum / R.n * 100).toFixed(1)}¢, score ${((R.sum / R.n - 2 * SW_SD / Math.sqrt(R.n)) * 100).toFixed(1)})` : '—'; };
 const rcF = k => { const R = rcRec(k); return R && R.n ? `${R.n}·${R.sum / R.n >= 0 ? '+' : ''}${(R.sum / R.n * 100).toFixed(1)}¢` : '—'; };
-const rcLines = () => `🧾 Judged like real money (${Math.round(CFG.LATE_MIN * 100)}–${Math.round(CFG.LATE_MAX * 100)}¢${CFG.LATE_AM === 1 ? ', no weekday mornings' : ''}${CFG.LATE_SIDE2 ? ', max 2 per side' : ''}, −${Math.round(CFG.SLIP * 100)}¢ fill; trades·¢/contract): ${['m12', 'm125', ...LATE_FILTERS.map(F => F.k)].map(k => `${k} ${rcF(k)}`).join(' | ')}\n🧾 Buy-in minutes judged like real money: ${SWEEP.filter(x => x.kind === 'm15').map(x => `m${x.k.slice(1)} ${rcF(x.k)}`).join(' | ')}\n🔗 Crypto combos (practice; all legs must win; priced legs×legs +${Math.round(CB_MARGIN * 100)}¢): 2-leg ${cbF('cb2')} | 3-leg ${cbF('cb3')}`;
+const rcLines = () => `🧾 Judged like real money (${Math.round(CFG.LATE_MIN * 100)}–${Math.round(CFG.LATE_MAX * 100)}¢${CFG.LATE_AM === 1 ? ', no weekday mornings' : ''}${CFG.LATE_SIDE2 ? ', max 2 per side' : ''}, −${Math.round(CFG.SLIP * 100)}¢ fill; trades·¢/contract): ${['m12', 'm125', ...LATE_FILTERS.map(F => F.k)].map(k => `${k} ${rcF(k)}`).join(' | ')}\n🧾 Buy-in minutes judged like real money: ${SWEEP.filter(x => x.kind === 'm15').map(x => `m${x.k.slice(1)} ${rcF(x.k)}`).join(' | ')}\n🎯 1 bet per side (practice, judged like real money; same picks as above, only the highest-priced per side): ${cbF('sd1')}\n🔗 Crypto combos (practice; all legs must win; priced legs×legs +${Math.round(CB_MARGIN * 100)}¢): 2-leg ${cbF('cb2')} | 3-leg ${cbF('cb3')}`;
 async function sweepEntry(m, mins, kind) {
   const xs = SWEEP.filter(x => x.kind === kind && mins >= x.lo && mins <= x.hi); if (!xs.length || S.paused || eventPause()) return;
   const yb = d(m, 'yes_bid'), ya = d(m, 'yes_ask'), na = d(m, 'no_ask'); if (!(ya > 0 && na > 0 && yb >= 0)) return;
@@ -1480,7 +1480,7 @@ async function lateGrade() {
     if (x.k === 'm12' || x.k === 'm125') { // real-money conditions (rcRec): rank each closed window once — in the real price band, not a weekday morning, the 2 priced highest per side
       const byR = {}; for (const o of due) if (o.rc === undefined) (byR[o.c + '|' + o.side] = byR[o.c + '|' + o.side] || []).push(o);
       for (const g of Object.values(byR)) { const all = V.pos.filter(o => o.c === g[0].c && o.side === g[0].side), ok = all.filter(rcOk);
-        for (const o of all) o.rc = 0; for (const o of rcTop(ok)) o.rc |= 1;
+        for (const o of all) o.rc = 0; for (const o of rcTop(ok)) o.rc |= 1; if (x.k === 'm12') { const t1 = ok.slice().sort((p, q) => q.px - p.px)[0]; if (t1) t1.rc |= 1 << 20; } // 12/6: 1-per-side practice record (sd1)
         if (x.k === 'm12') LATE_FILTERS.forEach((F, i) => { for (const o of rcTop(ok.filter(o => o.f !== undefined && (o.f & F.need) === F.need))) o.rc |= 2 << i; }); } }
     for (const o of due) {
       let m; try { m = (await kalshi('GET', `/markets/${o.t}`)).market || {}; } catch (e) { continue; }
@@ -1489,7 +1489,7 @@ async function lateGrade() {
       let win = res === o.side ? 1 : 0, pnl = Math.round((win - o.px - 0.07 * o.px * (1 - o.px)) * 100) / 100; // taker fee included
       if (x.exit && o.xp !== undefined) { V.xn = (V.xn || 0) + 1; V.xs = Math.round(((V.xs || 0) + o.xp - pnl) * 100) / 100; pnl = o.xp; win = pnl > 0 ? 1 : 0; } // sold early: its sale is the result (and how it compared with holding)
       graded = true; V.r = V.r.concat([pnl]).slice(-100); V.n += 1; V.w += win; V.sum = Math.round((V.sum + pnl) * 100) / 100; V.pos = V.pos.filter(y => y !== o); lateB(V, pnl);
-      if (o.rc & 1) rcAdd(x.k, win, pnl); if (x.k === 'm12' && (o.rc & 1)) { const cb = L.cbw = L.cbw || {}; (cb[o.c] = cb[o.c] || []).push({ px: o.px, win }); } if (x.k === 'm12' && o.rc) LATE_FILTERS.forEach((F, i) => { if (o.rc & (2 << i)) rcAdd(F.k, win, pnl); }); // real-money-conditions records
+      if (o.rc & 1) rcAdd(x.k, win, pnl); if (x.k === 'm12' && (o.rc & (1 << 20))) { const R = cbRec('sd1'), q = Math.round((pnl - CFG.SLIP) * 100) / 100; R.n += 1; R.w += win; R.sum = Math.round((R.sum + q) * 100) / 100; } if (x.k === 'm12' && (o.rc & 1)) { const cb = L.cbw = L.cbw || {}; (cb[o.c] = cb[o.c] || []).push({ px: o.px, win }); } if (x.k === 'm12' && o.rc) LATE_FILTERS.forEach((F, i) => { if (o.rc & (2 << i)) rcAdd(F.k, win, pnl); }); // real-money-conditions records
       if (x.k === 'm12') { const B = bnState(), cn = bnCoin(o.t), bk = bnBlock(o.c - 3 * 60e3).k; bnAdd(B.c[cn] = B.c[cn] || [0, 0, 0, 0], pnl); bnAdd(B.t[bk] = B.t[bk] || [0, 0, 0, 0], pnl); } // score the coin and the time of day
       if (x.k === 'm12' && o.f !== undefined) for (const F of LATE_FILTERS) if ((o.f & F.need) === F.need && (!F.cap || (o.rk & F.cap))) { const R = L.f[F.k]; R.n += 1; R.w += win; R.sum = Math.round((R.sum + pnl) * 100) / 100; lateB(R, pnl); } // each filter's record: the m12 trades it would have taken
       { const wk = Math.round(o.c / 60e3); if (!V.cs.includes(wk)) { V.cs = V.cs.concat([wk]).slice(-10); V.nw += 1; } } // one count per 15-min window (all coins share its close minute)
