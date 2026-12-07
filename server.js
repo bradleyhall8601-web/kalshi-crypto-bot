@@ -24,9 +24,10 @@ const BASE = env.KALSHI_ENV === 'demo' ? 'https://demo-api.kalshi.co' : 'https:/
 const PREFIX = '/trade-api/v2';
 
 // every coin Kalshi lists crypto price markets for: hourly/daily (KX<coin>D) and 15-minute (KX<coin>15M)
-const COINS = ['BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'BNB', 'HYPE', 'NEAR', 'ZEC'];
+const COINS = ['BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'BNB', 'HYPE', 'NEAR', 'ZEC', 'ADA', 'BCH', 'TON'];
+const M15_ONLY = ['ADA', 'BCH', 'TON']; // 12/6 Brad: "how many 15 markets are available… why not all of them?" — Kalshi's other single-coin 15-min markets (no hourly/daily series used)
 const HOURLY_ALT = { NEAR: 'KXNEARH', ZEC: 'KXZECH' }; // Kalshi runs these coins' hourly markets under an "H" series
-const ALL_SERIES = COINS.flatMap(c => [`KX${c}D`, ...(HOURLY_ALT[c] ? [HOURLY_ALT[c]] : []), `KX${c}15M`]);
+const ALL_SERIES = COINS.flatMap(c => M15_ONLY.includes(c) ? [`KX${c}15M`] : [`KX${c}D`, ...(HOURLY_ALT[c] ? [HOURLY_ALT[c]] : []), `KX${c}15M`]);
 const CFG = {
   SERIES: (env.BOT_SERIES || ALL_SERIES.join(',')).split(',').map(s => s.trim()).filter(Boolean),
   SPOT: Object.fromEntries(COINS.flatMap(c => [[`KX${c}D`, `${c}-USD`], [`KX${c}H`, `${c}-USD`], [`KX${c}`, `${c}-USD`], [`KX${c}15M`, `${c}-USD`]])),
@@ -152,7 +153,7 @@ let saveChain = Promise.resolve();
 function saveSettings() { saveChain = saveChain.then(saveSettingsNow, saveSettingsNow); return saveChain; }
 async function saveSettingsNow() {
   if (!OWNER || !S.settingsReady || S.standby) return; // never overwrite saved records with defaults, or from a copy that has been replaced
-  const blob = {}; for (const x of Object.values(SETTINGS)) blob[x.key] = CFG[x.key]; blob.SERIES = CFG.SERIES; blob.manualLock = S.manualLock; blob.paused = S.paused; blob.v = 36; if (S.manAll) blob.MANA = S.manAll; blob.OWNER = { id: BOOT.id, at: BOOT.at }; blob.REST = S.rest; blob.PAPERS = { r: S.paper.r, tot: S.paper.tot, pos: S.paper.pos, bids: S.paper.bids, since: S.paper.since, old: S.paper.old, late: lateBlob() }; blob.LANES = S.lanes; blob.CALFIT = S.cal; blob.SC = S.sc; blob.LED = S.led; blob.SETL = S.setlTs; blob.LRN = S.learn; blob.NPS = (S.pauseStories || []).slice(-30); blob.OT = OT.blob(); // stories already paused for survive restarts; weather/sports practice records
+  const blob = {}; for (const x of Object.values(SETTINGS)) blob[x.key] = CFG[x.key]; blob.SERIES = CFG.SERIES; blob.manualLock = S.manualLock; blob.paused = S.paused; blob.v = 37; if (S.manAll) blob.MANA = S.manAll; blob.OWNER = { id: BOOT.id, at: BOOT.at }; blob.REST = S.rest; blob.PAPERS = { r: S.paper.r, tot: S.paper.tot, pos: S.paper.pos, bids: S.paper.bids, since: S.paper.since, old: S.paper.old, late: lateBlob() }; blob.LANES = S.lanes; blob.CALFIT = S.cal; blob.SC = S.sc; blob.LED = S.led; blob.SETL = S.setlTs; blob.LRN = S.learn; blob.NPS = (S.pauseStories || []).slice(-30); blob.OT = OT.blob(); // stories already paused for survive restarts; weather/sports practice records
   if (DB.on && DB.loaded) { const late = (blob.PAPERS && blob.PAPERS.late) || {}; dbQueue({ sw: late.sw || null, otp: (blob.OT && blob.OT.p) || [], schist: (S.sc && S.sc.hist) || [], lrn: blob.LRN || null });
     if (dbHealthy()) { const l2 = { ...late }; delete l2.sw; blob.PAPERS = { ...blob.PAPERS, late: l2 }; if (blob.OT && blob.OT.p) blob.OT = OT.blob(false); if (blob.SC) blob.SC = { ...blob.SC, hist: [] }; delete blob.LRN; blob.DBX = 1; } } // that history lives in Neon (dbLoad fills it back)
   const J = () => JSON.stringify(blob, (k, v) => typeof v === 'number' && !Number.isInteger(v) ? Math.round(v * 1e4) / 1e4 : v); // 11/30: float noise (0.41818181818181815) filled the 4,096-char message (4,089 at 10:48 AM) — 4 decimals is plenty
@@ -228,6 +229,7 @@ async function loadSettings() {
     if (blob.LED && typeof blob.LED.spent === 'number') S.led = { ...newLed(blob.LED.day), ...blob.LED };
     if (blob.MANA && typeof blob.MANA.n === 'number') S.manAll = blob.MANA;
     if (!(blob.v >= 17) && env.BOT_TEST !== '1' && S.led && String(S.led.day) === '1795586400' && S.led.w >= 4) { S.led.w -= 4; S.led.pnl = Math.round((S.led.pnl - 1.09) * 100) / 100; log('LED FIX', 'removed the 12:45 PM CT results counted twice on 11/25 (4W, +$1.09)'); setTimeout(saveSettings, 3000); } // v17: one-time correction of today's tally
+    if (!(blob.v >= 37) && env.BOT_TEST !== '1' && blob.v >= 30) { for (const c of M15_ONLY) if (!CFG.SERIES.includes(`KX${c}15M`)) CFG.SERIES.push(`KX${c}15M`); setTimeout(() => { saveSettings(); say(`🪙 3 MORE 15-MIN MARKETS — your call 12/6 6:34 PM ("how many 15 markets are available… why not all of them?")\n📋 Kalshi runs 14 crypto 15-min series. The bot was in 9 (BTC, ETH, SOL, XRP, DOGE, BNB, HYPE, NEAR, ZEC). Now also ADA (Cardano), BCH (Bitcoin Cash) and TON — same rules, same 95¢ floor, same 2-contract cap, practice and real.\n⏭ Not added: "Crypto Comparison" and "Coin Race" — they're races between coins, not one coin up/down, so the current rules don't fit them.`); }, 12000); } // v37
     if (!(blob.v >= 36) && env.BOT_TEST !== '1' && blob.v >= 30) { CFG.LATE_MIN = Math.max(CFG.LATE_MIN, 0.95); setTimeout(() => { saveSettings(); say(`🎯 REAL-MONEY PRICE FLOOR → 95¢ — COO call 12/6 8:40 AM (your "Go now!! It's been losing")\n📊 Every real 15-min bet since the start (Kalshi): 95¢ and up +$10.06 over 466 bets — the only price range that has made money. 90–94¢ has slipped to −$2.78 over 541 (it was about even last night).\n✅ Real buys now only take leaders at 95–97¢: fewer bets, and only the strongest favorites. Practice still tracks everything. /set latemin 0.9 undoes it.\n⚠️ Honest: this narrows risk, it doesn't prove profit — no rule has beaten luck yet.`); }, 11000); } // v36
     if (!(blob.v >= 35) && env.BOT_TEST !== '1' && blob.v >= 30) setTimeout(() => say(`🔗 CRYPTO COMBOS — now in PRACTICE (your call 12/5 10:06 PM: "It should be able to do crypto COMBOS")\n🎯 Every 15-min window, the bot's top real-money picks are also scored as a 2-leg and a 3-leg combo (pays only if every leg wins).\n💲 Priced like Kalshi would: the legs' prices multiplied + ~3¢ maker margin. Two 95¢ legs ≈ 93¢ combo; three ≈ 89¢.\n⚠️ A combo multiplies the edge — good or bad — and the legs often flip together. Our single picks haven't beaten luck yet, so combos stay practice until 300+ combos score above 0. Once they do, the real-money buying step (Kalshi's quote system) gets built and switched on.\n📊 /paper shows the 🔗 combo record.`), 13000); // v35
     if (!(blob.v >= 34) && env.BOT_TEST !== '1' && blob.v >= 30) { CFG.LATE_MIN = Math.max(CFG.LATE_MIN, 0.9); setTimeout(() => { saveSettings(); say(`🎯 REAL-MONEY PRICE FLOOR → 90¢ — COO call 12/5 9:20 PM (your "make corrective fixes")\n📊 Every real 15-min bet since the start (from Kalshi): 80–89¢ lost $10.51 over 408 bets (84% won — not enough at those prices). 90–94¢ about even (−$0.48 over 529). 95¢ and up made +$13.18 over 455.\n✅ Real buys now skip leaders under 90¢. Practice still tracks them. /allstats shows the full record any time. /set latemin 0.8 undoes it.`); }, 11000); } // v34
@@ -1135,7 +1137,7 @@ function lateDayCheck() { // after real results: 🛑 day loss limit, or 🔒 pr
   if (CFG.LOCK_KEEP > 0 && D.pk >= CFG.LOCK_MIN && today < D.pk * CFG.LOCK_KEEP) { D.off = 'lock'; return `🔒 PROFIT LOCKED: real 15-min buys were up +${money(D.pk)} at best today and are now ${today >= 0 ? '+' : '−'}${money(Math.abs(today))} — stopping to keep the rest. Real buys resume at midnight CT; practice keeps running. Wins are never capped (it only stops after giving back ${Math.round((1 - CFG.LOCK_KEEP) * 100)}% of the day's best). /set lockkeep 0 turns this off.`; }
   return null;
 }
-const XC_BITS = { BTC: 1, ETH: 2, SOL: 4, XRP: 8, DOGE: 16, BNB: 32, HYPE: 64, NEAR: 128, ZEC: 256 };
+const XC_BITS = { BTC: 1, ETH: 2, SOL: 4, XRP: 8, DOGE: 16, BNB: 32, HYPE: 64, NEAR: 128, ZEC: 256, ADA: 512, BCH: 1024, TON: 2048 };
 const xcSkip = t => !!((CFG.LATE_XC | 0) & (XC_BITS[bnCoin(t)] || 0));
 function lateLiveSkip(m, px) {
   if (!isFast(String(m.ticker).split('-')[0])) return null;
@@ -1168,7 +1170,7 @@ async function allStats() {
     const tk = String(x.ticker || x.market_ticker || ''), yc = cnt(x, 'yes_count'), nc = cnt(x, 'no_count'), n = yc + nc;
     if (!(n > 0) && soldT.includes(tk)) continue; if (settleIncomplete(x)) continue;
     const cost = (d(x, 'yes_total_cost') || 0) + (d(x, 'no_total_cost') || 0), pl = settleRev(x) - cost - (d(x, 'fee_cost') || 0), t = Date.parse(x.settled_time || 0) || 0;
-    const m15 = tk.match(/^KX([A-Z]+)15M-/), kind = MAN.t[tk] ? 'hand' : m15 ? '15m' : /^KX(BTC|ETH|SOL|XRP|DOGE|BNB|HYPE|NEAR|ZEC)/.test(tk) ? 'crypto hr/day' : /^KXHIGH/.test(tk) ? 'weather' : /^KX(NCAA|NBA|NFL|NHL|MLB|EPL|UFC|MLS)/.test(tk) ? 'sports' : 'other';
+    const m15 = tk.match(/^KX([A-Z]+)15M-/), kind = MAN.t[tk] ? 'hand' : m15 ? '15m' : /^KX(BTC|ETH|SOL|XRP|DOGE|BNB|HYPE|NEAR|ZEC|ADA|BCH|TON)/.test(tk) ? 'crypto hr/day' : /^KXHIGH/.test(tk) ? 'weather' : /^KX(NCAA|NBA|NFL|NHL|MLB|EPL|UFC|MLS)/.test(tk) ? 'sports' : 'other';
     const day = new Intl.DateTimeFormat('en-CA', { timeZone: CFG.TZ }).format(new Date(t - 5 * 60000));
     rows.push({ kind, coin: m15 ? m15[1] : '', n, px: n ? cost / n : 0, pl, cost, day });
   }
