@@ -1191,10 +1191,10 @@ function realStatsText(R, days) {
 }
 // how many contracts a real 12th-minute order may be: 1 per LATE_PER $ of the money (× mult), capped so open bets (and resting late bids) stay under MAX_OPEN_PCT and the reserve is kept
 const lateProven = () => { const r = rcRec(lateChamp()); return !!(r && r.n >= 300 && swScore(r) > 0); }; // the rule real money follows has beaten luck under real-money conditions
-async function lateCount(lim, mult, per) {
+async function lateCount(lim, mult, per, sz = lim) { // sz: the leader's price the size rule is judged on (not the limit, which adds a 1¢ grace)
   const L = lateState(), LV = L.live, a = await account(true), open = LV.pos.reduce((x, o) => x + o.cost, 0) + Object.values(L.lbids || {}).reduce((x, b) => x + Math.max(0, b.n - b.filled) * (b.q + feeTotal(1, b.q)), 0) + OT.liveOpen(), money0 = a.cash + open;
   let count = Math.max(1, Math.floor(money0 / per)) * mult; // the room check below still caps it at 60% of the money in open bets
-  if (lim < 0.95) count = Math.min(count, 1); // 12/6 9:34 PM owner: every 15-min market, every window — only the 95¢+ favorites (the one price range with a real-money profit record) get more than 1 contract
+  if (sz < 0.95) count = Math.min(count, 1); // 12/6 9:34 PM owner: every 15-min market, every window — only the 95¢+ favorites (the one price range with a real-money profit record) get more than 1 contract
   if ((CFG.LATE_MAXN | 0) > 0 && !lateProven()) count = Math.min(count, CFG.LATE_MAXN | 0); // 12/5 COO: until a rule beats luck, bigger bets only make each flip cost more
   const room = Math.min(CFG.MAX_OPEN_PCT * money0 - open, a.cash - Math.max(resv(a), 0.02));
   while (count > 0 && count * lim + feeTotal(count, lim) > room) count--;
@@ -1205,7 +1205,7 @@ async function lateLive(m, side, px, name = '12th-minute', { mult = 1, per = CFG
   if (lateLiveSkip(m, px)) return;
   if (CFG.LATE_LIVE !== 1 || LV.stopped || LV.pos.some(o => o.ev === m.event_ticker) || Object.values(lateState().lbids || {}).some(b => b.ev === m.event_ticker)) return;
   const lim = Math.max(px, Math.min(CFG.LATE_MAX, Math.round((px + CFG.LATE_GRACE) * 100) / 100)); // live: a cent of room so a 1¢ tick doesn't miss the fill (live 11/24: 3 of 5 missed)
-  let { count, room, a, open } = await lateCount(lim, mult, per);
+  let { count, room, a, open } = await lateCount(lim, mult, per, px); // 12/8 fix: a 94¢ quote has a 95¢ limit and was getting 2 contracts
   if ((a.held && a.held.has(m.event_ticker)) || restingFor(m.event_ticker)) { log('LATE LIVE skip', m.ticker, side, 'the account already holds or bids on this market (another strategy or a manual bet)'); return; } // never pay both sides of one market
   if (count < 1) { log('LATE LIVE skip', m.ticker, 'room', room.toFixed(2), 'cash', a.cash, 'open', open.toFixed(2)); return; }
   if (isFast(String(m.ticker).split('-')[0])) { // re-check the book right before the order: the account check takes ~1–2 s and a leader can collapse in between, and a buy limit has no floor
@@ -1214,7 +1214,8 @@ async function lateLive(m, side, px, name = '12th-minute', { mult = 1, per = CFG
     if (q) { const ask = side === 'yes' ? d(q, 'yes_ask') : d(q, 'no_ask');
       if (!(ask > 0)) { log('LATE LIVE skip', m.ticker, side, 'no ask before the order'); return; }
       if (ask < px - 0.005) log('LATE LIVE recheck', m.ticker, side, 'quoted', px, 'now', ask);
-      if (lateLiveSkip(m, ask)) return; } }
+      if (lateLiveSkip(m, ask)) return;
+      if (ask < 0.95 && count > 1) { log('LATE LIVE size', m.ticker, side, 'ask', ask, 'under 95¢ → 1 contract'); count = 1; } } } // 12/8: the 2-contract size is only for 95¢+ favorites at the moment of the order
   let r = await placeBuy({ ticker: m.ticker, side, count, price: lim, auto: true, fund: room });
   let part = null; if (r.filled > 0 && r.filled < 1) { log('LATE LIVE partial', m.ticker, side, r.filled, 'of', count); part = r; r = { filled: 0 }; } // a sliver (live 11/25: 0.01 of a contract): keep it and try once more for the full size
   if (!(r.filled > 0)) { // missed: usually the leader got stronger in the second before the order. Re-quote once and retry if it's still the leader and at most 3¢ (and latemax) higher
