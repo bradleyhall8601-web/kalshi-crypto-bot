@@ -671,7 +671,7 @@ async function exchangePricesNow(product) {
 async function candles1m(product) {
   const coin = product.split('-')[0], H = { 'User-Agent': 'kalshi-bot' };
   if (!isUnsup('cbc|' + coin)) {
-    try { const v = await req(`https://api.exchange.coinbase.com/products/${product}/candles?granularity=60`, { headers: H }); if (Array.isArray(v) && v.length > 100 && Date.now() / 1000 - Number(v[0][0]) < 180) return v; if (Array.isArray(v) && v.length) log('CANDLES coinbase stale', product, Math.round(Date.now() / 1000 - Number(v[0][0])), 's → hyperliquid'); } // 12/8 4:23–5:20 PM CT: Coinbase served candles up to 50 min old and every coin paused 3 windows
+    try { const v = await req(`https://api.exchange.coinbase.com/products/${product}/candles?granularity=60`, { headers: H }); if (Array.isArray(v) && v.length > 100 && Date.now() / 1000 - Number(v[0][0]) < 540) return v; if (Array.isArray(v) && v.length) log('CANDLES coinbase stale', product, Math.round(Date.now() / 1000 - Number(v[0][0])), 's → hyperliquid'); } // 12/8 4:23–5:20 PM CT: Coinbase served candles up to 50 min old and every coin paused 3 windows
     catch (e) { markUnsup('cbc|' + coin, e); }
   }
   const end = Date.now(), rows = await req('https://api.hyperliquid.xyz/info', { method: 'POST', body: { type: 'candleSnapshot', req: { coin, interval: '1m', startTime: end - 301 * 60e3, endTime: end } } });
