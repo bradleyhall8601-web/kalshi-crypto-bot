@@ -1,0 +1,96 @@
+// Polymarket US real money (Brad 12/11 10:01 AM CT): same rule as Kalshi. Fake exchange; no network. Run: node test/polyus.js
+'use strict';
+const crypto = require('crypto');
+const polyus = require('../polyus');
+let pass = 0, fail = 0;
+const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else { fail++; console.log('  ❌', n, x); } };
+
+(async () => {
+  // a real Ed25519 key in the format the developer portal gives (base64 secret; the first 32 bytes are the seed)
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('ed25519');
+  const seed = privateKey.export({ format: 'der', type: 'pkcs8' }).subarray(16);
+  const env = { POLY_US_KEY_ID: 'key-123', POLY_US_SECRET: Buffer.concat([seed, publicKey.export({ format: 'der', type: 'spki' }).subarray(12)]).toString('base64') };
+
+  console.log('\n1. Signing');
+  const h = polyus.signer(env.POLY_US_KEY_ID, env.POLY_US_SECRET)('POST', '/v2/orders');
+  ok(h['X-PM-Access-Key'] === 'key-123' && /^\d{13}$/.test(h['X-PM-Timestamp']) && crypto.verify(null, Buffer.from(h['X-PM-Timestamp'] + 'POST/v2/orders'), publicKey, Buffer.from(h['X-PM-Signature'], 'base64')), 'Ed25519 signature over timestamp+method+path verifies with the public key');
+  ok(polyus.signer('', '') === null && polyus.create({ req: async () => ({}), env: {} }).hasKeys() === false, 'no keys → no signer, real trading off');
+  ok(Math.abs(polyus.fee(2, 0.97) - 0.0695 * 2 * 0.97 * 0.03) < 1e-4, 'fee = 0.0695 × contracts × p × (1−p) (API traders)');
+
+  console.log('\n2. A window at 12½ min');
+  const START = 1797003900, CLOSE = START + 900; let T = (CLOSE - 150) * 1000;
+  const iso = s => new Date(s * 1000).toISOString();
+  const M = [
+    { slug: 'cpc-btc-updown-15m-x', question: 'BTC Up or Down 15m', endDate: iso(CLOSE) },
+    { slug: 'cpceth-eth-updown-15m-x', question: 'ETH Up or Down 15m', endDate: iso(CLOSE) },
+    { slug: 'cpcsol-sol-updown-15m-x', question: 'SOL Up or Down 15m', endDate: iso(CLOSE) },
+    { slug: 'cpcxrp-xrp-updown-15m-x', question: 'XRP Up or Down 15m', endDate: iso(CLOSE) },
+    { slug: 'cpausp-gold-updown-15m-x', question: 'Gold Up or Down 15m', endDate: iso(CLOSE) },
+    { slug: 'cpc-btc-updown-5m-x', question: 'BTC Up or Down 5m', endDate: iso(CLOSE) },
+  ];
+  const lv = (p, q) => ({ px: { value: String(p), currency: 'USD' }, qty: String(q) });
+  const books = {
+    'cpc-btc-updown-15m-x': { bids: [lv(0.96, 30)], offers: [lv(0.97, 30)] }, // Up 97¢ → BID 2
+    'cpceth-eth-updown-15m-x': { bids: [lv(0.07, 30)], offers: [lv(0.09, 30)] }, // Down: NO costs 1−0.07 = 93¢ → ASK 1 at 0.07
+    'cpcsol-sol-updown-15m-x': { bids: [lv(0.70, 30)], offers: [lv(0.72, 30)] }, // 72¢ → skip under 90¢
+    'cpcxrp-xrp-updown-15m-x': { bids: [lv(0.995, 30)], offers: [lv(0.996, 30)] }, // over 99¢ → skip
+  };
+  const orders = [], settle = {}, said = [], logs = [];
+  let cash = 35, shortOk = true;
+  const req = async (url, o = {}) => {
+    if (url.includes('/v1/markets?')) return { markets: M };
+    let m = url.match(/\/v1\/markets\/([^/]+)\/book$/); if (m) return { marketData: { marketSlug: m[1], state: 'MARKET_STATE_OPEN', ...books[m[1].replace(/-w\d+$/, '')] } };
+    m = url.match(/\/v1\/markets\/([^/]+)\/settlement$/); if (m) { if (!(m[1] in settle)) throw new Error('GET -> 404: not settled'); return { slug: m[1], settlement: settle[m[1]] }; }
+    if (url.endsWith('/v1/account/balances')) { ok.authSeen = o.headers && o.headers['X-PM-Signature']; return { balances: [{ currentBalance: cash, buyingPower: cash, currency: 'USD' }] }; }
+    if (url.endsWith('/v2/orders')) { orders.push(o.body); if (o.body.side === 'ASK' && !shortOk) throw new Error('POST -> 400: insufficient position');
+      const q = Number(o.body.quantity), px = o.body.price.value; cash -= q * (o.body.side === 'BID' ? Number(px) : 1 - Number(px));
+      return { id: 'o' + orders.length, executions: [{ type: 'EXECUTION_TYPE_FILL', lastShares: String(q), order: { quantity: String(q), cumQuantity: String(q), avgPx: { value: px, currency: 'USD' }, state: 'ORDER_STATE_FILLED' } }] }; }
+    throw new Error('unexpected ' + url); };
+  const C = { LATE_MIN: 0.9, LATE_MAX: 0.99, LATE_MAXN: 2 };
+  const win = w => { for (const m of M) { m.slug = m.slug.replace(/-w\d+$/, '') + '-w' + w; m.endDate = iso(w + 900); } };
+  const U = polyus.create({ req, env, cfg: () => C, now: () => T, say: async t => said.push(t), log: (...a) => logs.push(a.join(' ')) });
+  await U.tick();
+  const byCoin = Object.fromEntries(U.state.p.map(x => [x.coin, x]));
+  ok(orders.length === 2, 'two real orders: BTC and ETH only', JSON.stringify(orders));
+  ok(byCoin.BTC && byCoin.BTC.up && byCoin.BTC.n === 2 && byCoin.BTC.px === 0.97 && orders[0].side === 'BID' && orders[0].price.value === '0.970' && orders[0].quantity === '2' && orders[0].time_in_force === 'TIME_IN_FORCE_IMMEDIATE_OR_CANCEL', 'BTC Up at 97¢ → BID 2 at 0.970, immediate-or-cancel', JSON.stringify(orders[0]));
+  ok(byCoin.ETH && !byCoin.ETH.up && byCoin.ETH.n === 1 && byCoin.ETH.px === 0.93 && orders[1].side === 'ASK' && orders[1].price.value === '0.070', 'ETH Down favorite (NO 93¢) → ASK 1 YES at 0.070', JSON.stringify(orders[1]));
+  ok(!byCoin.SOL && logs.some(l => /POLYUS skip cpcsol.*leader under 90¢/.test(l)) && !byCoin.XRP && logs.some(l => /over 99¢/.test(l)), 'SOL 72¢ and XRP 99.6¢ skipped by the same rule');
+  ok(!orders.some(o => /gold|-5m-/.test(o.marketSlug)), 'gold and 5-min markets never traded');
+  ok(said.length === 1 && /POLYMARKET REAL BUY/.test(said[0]) && /BTC/.test(said[0]) && /ETH/.test(said[0]), 'buy reported to Telegram', said[0]);
+  ok(!!ok.authSeen, 'account calls are signed');
+  const n0 = orders.length; await U.tick(); ok(orders.length === n0, 'one try per window');
+
+  console.log('\n3. Settlement');
+  T = (CLOSE + 90) * 1000; await U.tick(); ok(U.state.p.length === 2, 'still open until Polymarket posts the settlement');
+  settle['cpc-btc-updown-15m-x'] = 1; settle['cpceth-eth-updown-15m-x'] = 1; // Up won both → BTC Up won, ETH Down lost
+  await U.tick();
+  const exp = Math.round((2 * 0.03 - polyus.fee(2, 0.97)) * 100) / 100 + Math.round((-0.93 - polyus.fee(1, 0.93)) * 100) / 100;
+  ok(U.state.p.length === 0 && U.state.all.n === 2 && U.state.all.w === 1 && Math.abs(U.state.all.sum - exp) < 0.011 && U.state.hi.n === 1 && U.state.lo.n === 1, 'BTC won, ETH lost, after fees; split by band', JSON.stringify(U.state.all));
+  ok(/POLYMARKET RESULTS \(real\)/.test(said[said.length - 1]) && /✅ BTC/.test(said[said.length - 1]) && /❌ ETH/.test(said[said.length - 1]), 'results reported', said[said.length - 1]);
+
+  console.log('\n4. Limits');
+  const W2 = START + 900; T = (W2 + 900 - 150) * 1000; cash = 3; for (const k of Object.keys(books)) delete books[k]; books['cpc-btc-updown-15m-x'] = { bids: [lv(0.96, 30)], offers: [lv(0.97, 30)] };
+  win(W2); const o1 = orders.length; await U.tick();
+  ok(orders.length === o1 + 1 && orders[orders.length - 1].quantity === '1', 'only $3 → the 60% open-money limit trims the 2-contract bet to 1', JSON.stringify(orders[orders.length - 1]));
+  shortOk = false; cash = 35; const W3 = W2 + 900; T = (W3 + 900 - 150) * 1000; win(W3);
+  books['cpceth-eth-updown-15m-x'] = { bids: [lv(0.05, 30)], offers: [lv(0.06, 30)] }; await U.tick();
+  ok(U.state.noShort === U.state.day.k && logs.some(l => /short refused/.test(l)), 'if Polymarket refuses selling YES (Down bet), Down favorites stop for the day — Up favorites continue');
+  const W4 = W3 + 900; T = (W4 + 900 - 150) * 1000; win(W4); const o2 = orders.length; await U.tick();
+  ok(!orders.slice(o2).some(o => o.side === 'ASK') && orders.slice(o2).some(o => o.side === 'BID'), 'next window: no ASK tried, BID still placed');
+  const B = polyus.create({ req, env, cfg: () => C, now: () => T, blocked: () => 'a newer copy of the bot is running', log: (...a) => logs.push(a.join(' ')) });
+  const W5 = W4 + 900; T = (W5 + 900 - 150) * 1000; win(W5); const o3 = orders.length; await B.tick();
+  ok(orders.length === o3 && logs.some(l => /newer copy/.test(l)), 'no orders while another copy of the bot is running');
+
+  console.log('\n5. Day stop at −50%');
+  const D = polyus.create({ req, env, cfg: () => C, now: () => T, say: async t => said.push(t) }); D.state.day = { k: new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago' }).format(new Date(T)), n: 0, w: 0, sum: -17, cost: 0, start: 35, stopped: false };
+  D.state.p.push({ slug: 's', coin: 'BTC', up: true, px: 0.97, n: 2, fee: 0.01, cost: 1.95, c: T - 120e3, at: T }); settle.s = 0; await D.settle();
+  ok(D.state.day.stopped && said.some(t => /POLYMARKET day stop/.test(t)), 'losing half the day\'s starting money stops real Polymarket buys until midnight');
+
+  console.log('\n6. Restart');
+  const R = polyus.create({ req, env, cfg: () => C, now: () => T }); R.load(JSON.parse(JSON.stringify(U.blob())));
+  ok(R.state.all.n === U.state.all.n && R.state.noShort === U.state.noShort, 'record restored after a restart');
+  ok(/POLYMARKET REAL/.test(U.lines()) && /waiting for API keys/.test(polyus.create({ req, env: {} }).lines()), '/poly text (with and without keys)');
+
+  console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
+  process.exit(fail ? 1 : 0);
+})();

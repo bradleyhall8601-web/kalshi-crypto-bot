@@ -7,6 +7,7 @@ const research = require('./research');
 const news = require('./news');
 const other = require('./other');
 const poly = require('./poly');
+const polyus = require('./polyus');
 
 const env = process.env;
 const KEY_ID = env.KALSHI_KEY_ID || '';
@@ -154,8 +155,8 @@ let saveChain = Promise.resolve();
 function saveSettings() { saveChain = saveChain.then(saveSettingsNow, saveSettingsNow); return saveChain; }
 async function saveSettingsNow() {
   if (!OWNER || !S.settingsReady || S.standby) return; // never overwrite saved records with defaults, or from a copy that has been replaced
-  const blob = {}; for (const x of Object.values(SETTINGS)) blob[x.key] = CFG[x.key]; blob.SERIES = CFG.SERIES; blob.manualLock = S.manualLock; blob.paused = S.paused; blob.v = 41; if (S.manAll) blob.MANA = S.manAll; blob.OWNER = { id: BOOT.id, at: BOOT.at }; blob.REST = S.rest; blob.PAPERS = { r: S.paper.r, tot: S.paper.tot, pos: S.paper.pos, bids: S.paper.bids, since: S.paper.since, old: S.paper.old, late: lateBlob() }; blob.LANES = S.lanes; blob.CALFIT = S.cal; blob.SC = S.sc; blob.LED = S.led; blob.SETL = S.setlTs; blob.LRN = S.learn; blob.NPS = (S.pauseStories || []).slice(-30); blob.OT = OT.blob(); // stories already paused for survive restarts; weather/sports practice records
-  if (DB.on && DB.loaded) { const late = (blob.PAPERS && blob.PAPERS.late) || {}; dbQueue({ poly: PM.blob(), sw: late.sw || null, otp: (blob.OT && blob.OT.p) || [], schist: (S.sc && S.sc.hist) || [], lrn: blob.LRN || null });
+  const blob = {}; for (const x of Object.values(SETTINGS)) blob[x.key] = CFG[x.key]; blob.SERIES = CFG.SERIES; blob.manualLock = S.manualLock; blob.paused = S.paused; blob.v = 42; if (S.manAll) blob.MANA = S.manAll; blob.OWNER = { id: BOOT.id, at: BOOT.at }; blob.REST = S.rest; blob.PAPERS = { r: S.paper.r, tot: S.paper.tot, pos: S.paper.pos, bids: S.paper.bids, since: S.paper.since, old: S.paper.old, late: lateBlob() }; blob.LANES = S.lanes; blob.CALFIT = S.cal; blob.SC = S.sc; blob.LED = S.led; blob.SETL = S.setlTs; blob.LRN = S.learn; blob.NPS = (S.pauseStories || []).slice(-30); blob.OT = OT.blob(); // stories already paused for survive restarts; weather/sports practice records
+  if (DB.on && DB.loaded) { const late = (blob.PAPERS && blob.PAPERS.late) || {}; dbQueue({ poly: PM.blob(), polyus: PMU.blob(), sw: late.sw || null, otp: (blob.OT && blob.OT.p) || [], schist: (S.sc && S.sc.hist) || [], lrn: blob.LRN || null });
     if (dbHealthy()) { const l2 = { ...late }; delete l2.sw; blob.PAPERS = { ...blob.PAPERS, late: l2 }; if (blob.OT && blob.OT.p) blob.OT = OT.blob(false); if (blob.SC) blob.SC = { ...blob.SC, hist: [] }; delete blob.LRN; blob.DBX = 1; } } // that history lives in Neon (dbLoad fills it back)
   const J = () => JSON.stringify(blob, (k, v) => typeof v === 'number' && !Number.isInteger(v) ? Math.round(v * 1e4) / 1e4 : v); // 11/30: float noise (0.41818181818181815) filled the 4,096-char message (4,089 at 10:48 AM) — 4 decimals is plenty
   let text = '⚙️ BOT SETTINGS (do not unpin)\n' + J();
@@ -230,6 +231,7 @@ async function loadSettings() {
     if (blob.LED && typeof blob.LED.spent === 'number') S.led = { ...newLed(blob.LED.day), ...blob.LED };
     if (blob.MANA && typeof blob.MANA.n === 'number') S.manAll = blob.MANA;
     if (!(blob.v >= 17) && env.BOT_TEST !== '1' && S.led && String(S.led.day) === '1795586400' && S.led.w >= 4) { S.led.w -= 4; S.led.pnl = Math.round((S.led.pnl - 1.09) * 100) / 100; log('LED FIX', 'removed the 12:45 PM CT results counted twice on 11/25 (4W, +$1.09)'); setTimeout(saveSettings, 3000); } // v17: one-time correction of today's tally
+    if (!(blob.v >= 42) && env.BOT_TEST !== '1' && blob.v >= 30) { setTimeout(async () => { saveSettings(); const c = PMU.hasKeys() ? await PMU.selfCheck() : null; say(`🟣 POLYMARKET REAL MONEY — your call 12/11 10:01 AM CT ("35$ is now in poly market… MAKE IT ALL WORK")\n✅ Built and running: same rule as real Kalshi money, on Polymarket US's 15-min crypto Up/Down markets (BTC, ETH, SOL, XRP — the ones Polymarket US lists). At 12½ min it buys the favorite at ${Math.round(CFG.LATE_MIN * 100)}–${Math.round(CFG.LATE_MAX * 100)}¢, 2 contracts at 95¢+, else 1; immediate-or-cancel at the best price; open bets ≤ 60% of the money; own 50% day stop. Every buy and result comes here.\n` + (PMU.hasKeys() ? (c ? `💰 Connected — Polymarket cash ${money(c.cur)}. First real buys at the next 12½-minute mark.` : `⚠️ Keys are set but the balance check failed — I'm on it.`) : `🔑 ONE STEP FOR YOU (keys never go through chat): polymarket.us/developer → create a key → in Render, kalshi-crypto-bot → Environment, add POLY_US_KEY_ID (the Key ID) and POLY_US_SECRET (the Secret Key) → Save. The bot restarts and starts trading by itself.`) + `\n📘 Paper on the international Polymarket keeps running alongside for comparison. /poly shows both.`); }, 14000); } // v42
     if (!(blob.v >= 41) && env.BOT_TEST !== '1' && blob.v >= 30) { setTimeout(() => { saveSettings(); say(`📘 POLYMARKET IS ON — PAPER (your call 12/11 9:05 AM CT)\n✅ Same rule as real Kalshi money: at 12½ minutes into every 15-min window, buy the favorite in each Polymarket crypto Up/Down market (BTC, ETH, SOL, XRP, DOGE, HYPE, BNB) when it's ${Math.round(CFG.LATE_MIN * 100)}–${Math.round(CFG.LATE_MAX * 100)}¢; 2 shares at 95¢+, else 1. It shares your settings, so /set latemin changes both.\n📏 Paper is graded honestly: it pays the real best ask, only takes shares actually for sale there, pays Polymarket's taker fee, and settles from Polymarket's own result.\n💵 No money moves — real Polymarket trades need a funded account and its API keys first.\n/poly shows the record any time; it's also in the 3-hour update.`); }, 13000); } // v41
     if (!(blob.v >= 40) && env.BOT_TEST !== '1' && blob.v >= 30) { CFG.LATE_MIN = 0.55; CFG.LATE_MAX = 0.99; CFG.LATE_SIDE2 = 0; CFG.LATE_AM = 0; CFG.LATE_MAXN = 2; CFG.LATE_XC = 0; setTimeout(() => { const L = lateState(); L.ch = 'm125'; L.gv = { k: 'm125', n0: L.live.n || 0, s0: L.live.sum || 0, c0: L.live.cost || 0, t: 0 }; saveSettings(); say(`🪙 ALL 15-MIN MARKETS, 24/7 — owner's call 12/6 9:34 PM ("It should be getting all 12 markets… 24 hours 7 days a week non stop")\n✅ Real money buys the leader in every open 15-min market (all 12 coins), every 15 minutes, at 12½ minutes in — up to ~864 bets a day with today's 9 open coins (1,152 when ADA/BCH/TON open).\n⚖️ Sized by the record: favorites at 95–99¢ get 2 contracts (the only price range with a real-money profit); 55–94¢ favorites get 1 contract so the bot is in every market without doubling the riskier ones.\n⏭ Only skips: a true coin flip (under 55¢), nothing left to win (over 99¢), or no market open.\n🛡 50% daily stop and hack/news pauses kept.`); }, 12000); } // v40
     if (!(blob.v >= 39) && env.BOT_TEST !== '1' && blob.v >= 30) { CFG.LATE_MIN = 0.95; CFG.LATE_MAX = 0.97; CFG.LATE_SIDE2 = 0; CFG.LATE_AM = 0; CFG.LATE_MAXN = 2; CFG.LATE_XC = 0; setTimeout(() => { const L = lateState(); L.ch = 'm12'; L.gv = { k: 'm12', n0: L.live.n || 0, s0: L.live.sum || 0, c0: L.live.cost || 0, t: 0 }; saveSettings(); say(`🎯 COO CALL 12/6 7:55 PM (your "Do what's best… YOU MAKE DECISIONS… you know the goal")\n🔎 Every open 15-min market, every coin (all 12), every window is checked — nothing is skipped for being on the same side, for the time of day, or for its coin.\n✅ Real money goes in wherever the favorite is 95–97¢ at the 12th minute, 2 contracts each. That's the only price range that has made real money since day one (+$10.06 over 466 bets); everything cheaper lost −$48.93 over 1,326 bets.\n⏭ A market whose favorite is under 95¢ is a bet the record says loses — sitting that one out IS the profit decision.\n🛡 50% daily stop and hack/news pauses kept. Bigger bets come automatically once the record beats luck.`); }, 12000); } // v39
@@ -375,6 +377,7 @@ async function dbLoad() { // after the pinned settings: fill back the history th
     if (x && x.sw && typeof x.sw === 'object' && SWEEP.every(y => !swRec(y.k).n)) { swState(); const L = lateState(); L.sw = x.sw; got.push('buy-in tests'); }
     if (x && Array.isArray(x.otp) && !OT.state.p.length) { OT.load({ p: x.otp }); got.push(`${OT.state.p.length} open weather/sports practice bets`); }
     if (x && Array.isArray(x.schist) && !(S.sc.hist || []).length) { S.sc.hist = x.schist; got.push('calibration history'); }
+    if (x && x.polyus && typeof x.polyus === 'object' && !PMU.state.all.n && !PMU.state.p.length) { PMU.load(x.polyus); got.push(`Polymarket real record (${PMU.state.all.n} bets, ${PMU.state.p.length} open)`); }
     if (x && x.poly && typeof x.poly === 'object' && !PM.state.all.n && !PM.state.p.length) { PM.load(x.poly); got.push(`Polymarket paper record (${PM.state.all.n} trades)`); }
     if (x && x.lrn && typeof x.lrn === 'object' && !(S.learn && Object.keys(S.learn).length)) { S.learn = x.lrn; got.push('research results'); }
     log('DB loaded', x ? `saved ${Math.round((Date.now() - (x.at || 0)) / 60e3)} min ago` : 'empty', got.join(', ') || '(nothing to fill)');
@@ -1121,6 +1124,7 @@ function practiceUpdate() { // Brad 11/27 9:51 PM: a clean Telegram — practice
     (CFG.PAPER === 1 ? `🎯 Model bids (practice): ${P.n} trades ${f(P.sum)} (${c(P.avg)}/contract) — real money after ${CFG.PAPER_PROVE_N}+ trades at +${Math.round(CFG.PAPER_PROVE_EDGE * 100)}¢ and clear of luck\n` : '') +
     `🧾 "${lateName(lateChamp())}" judged like real money: ${rcF(lateChamp())} (trades·¢/contract)\n` +
     `🏟️ Weather/sports practice: ${f(ot)} — real money at +$${CFG.OT_GOAL > 0 ? CFG.OT_GOAL : 10}\n` +
+    `🟣 Polymarket real: ${PMU.hasKeys() ? `${PMU.state.all.n} bets · ${PMU.state.all.w}W·${PMU.state.all.n - PMU.state.all.w}L · ${f(PMU.state.all.sum)}` : 'waiting for API keys'}\n` +
     `📘 Polymarket paper (same rule): ${PM.state.all.n} trades · ${PM.state.all.w}W·${PM.state.all.n - PM.state.all.w}L · ${f(PM.state.all.sum)} · /poly` + (manLine() ? '\n' + manLine() : '');
 }
 const benchLine = () => { const b = benchedNow(); return `🪑 Benched now: ${b.length ? b.join(', ') : 'nothing (every coin and time of day is above −2¢/contract)'}`; };
@@ -1260,6 +1264,7 @@ async function otherLive(m, side, px, name) {
 }
 const sayP = t => CFG.CLEAN === 1 ? (log('TG practice (not sent)', String(t).replace(/\n/g, ' ⏎ ').slice(0, 900)), Promise.resolve()) : say(t); // practice/test news: Telegram only when CLEAN is 0, else the log + the 3-hourly update
 const PM = poly.create({ req, log, say: t => say(t), sayP: t => sayP(t), cfg: () => CFG, money }); // Polymarket paper (Brad 12/11 9:05 AM CT): same rule as real Kalshi money, no keys, no orders
+const PMU = polyus.create({ req, log, say: t => say(t), cfg: () => CFG, money, blocked: () => orderBlock() }); // Polymarket US REAL money (Brad 12/11 10:01 AM CT, $35 funded): same rule; keys only in Render env
 const OT = other.create({ kalshi, req, log, say: t => say(t), sayP: t => sayP(t), feeTotal, money, cents, cfg: () => CFG, save: () => saveSettings().catch(() => {}), realBuy: otherLive, quote: m => withLiveQuote(m) });
 async function flushConds() { // coins paused/cleared in the same scan share one message (one ETH drop paused all 9 coins = 18 messages on 11/25)
   const b = S.condBuf || []; if (!b.length) return; S.condBuf = [];
@@ -2084,7 +2089,7 @@ async function onUpdate(u) {
   }
   if (t.startsWith('/coins')) return coverageReport();
   if (t.startsWith('/learn')) return say(calText() + '\n\n' + lanesText());
-  if (t.startsWith('/poly')) return say(PM.lines());
+  if (t.startsWith('/poly')) { if (PMU.hasKeys()) await PMU.balance().catch(() => {}); return say(PMU.lines() + '\n\n' + PM.lines()); }
   if (t.startsWith('/paper')) return say(paperText());
   if (t.startsWith('/bids')) { const r = Object.values(S.rest || {}); return say(r.length ? `📋 Resting limit bids (${money(restingCost())} reserved):\n` + r.map(o => `• ${label(o.t)} ${o.side.toUpperCase()} ${o.n} @ ${cents(o.q)} · win chance ${Math.round(o.p * 100)}%${o.filled ? ` · ${o.filled} filled` : ''}`).join('\n') : `📋 No resting bids right now. Limit bids: ${CFG.MAKER === 1 ? 'ON' : 'OFF (/set maker 1)'}`); }
   if (t.startsWith('/settings')) return say('⚙️ Current settings\n' + settingsText() + '\n\nChange one: /set trade 3\nCoins: /set coins all  (or btc,eth,sol,…)');
@@ -2330,7 +2335,8 @@ async function pollNews() {
 if (env.BOT_TEST !== '1') {
   setTimeout(runResearch, 3 * 60e3); setInterval(runResearch, 6 * 3600e3);
   setTimeout(pollNews, 20e3); setInterval(pollNews, 2 * 60e3);
-  let pmBusy = false; setInterval(async () => { if (pmBusy || S.standby || !S.settingsReady) return; pmBusy = true; try { await PM.tick(); } catch (e) { log('POLY failed', e.message); } finally { pmBusy = false; } }, 10e3); // Polymarket paper: buys at 12½ min, settles from Polymarket's resolution
+  setTimeout(() => PMU.selfCheck().catch(() => {}), 25e3);
+  let pmBusy = false; setInterval(async () => { if (pmBusy || S.standby || !S.settingsReady) return; pmBusy = true; try { await PMU.tick(); } catch (e) { log('POLYUS failed', e.message); } try { await PM.tick(); } catch (e) { log('POLY failed', e.message); } finally { pmBusy = false; } }, 10e3); // Polymarket paper: buys at 12½ min, settles from Polymarket's resolution
   let otBusy = false; setInterval(async () => { if (otBusy) return; otBusy = true; try { await OT.tick(); await flushBuys(); } catch (e) { log('OTHER failed', e.message); } finally { otBusy = false; } }, 60e3); // weather every 10 min, sports every minute
 }
 // keep the free Render instance awake

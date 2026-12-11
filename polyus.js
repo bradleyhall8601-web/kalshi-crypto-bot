@@ -1,0 +1,141 @@
+// Polymarket US — REAL MONEY with the same rule as real Kalshi money (Brad 12/11 10:01 AM CT: "35$ is now in poly market !! Go COO GO
+// MAKE IT ALL WORK"). Polymarket US (api.polymarket.us, CFTC-regulated) is the exchange a Texas account uses; its 15-min crypto Up/Down
+// markets settle on CF Benchmarks' real-time index like Kalshi's. Keys: POLY_US_KEY_ID + POLY_US_SECRET in Render env only (never logged).
+// Rule (shared settings): at 12½ min, buy the favorite if latemin ≤ price ≤ latemax (now 90–99¢); 2 contracts at 95¢+, else 1; IOC limit
+// at the best price, never more than what rests there; open bets ≤ 60% of the money; stops for the day after losing 50% of the day's start.
+// Up favorite = BID (buy YES) at the YES ask; Down favorite = ASK (sell YES, i.e. buy NO) at the YES bid — the NO price is 1 − YES bid.
+'use strict';
+const crypto = require('crypto');
+
+const API = 'https://api.polymarket.us', GW = 'https://gateway.polymarket.us';
+const WIN = 900, ENTRY_MAX = 155, ENTRY_MIN = 105, THETA = 0.0695; // API traders' taker coefficient (docs fee table)
+const r2 = x => Math.round(x * 100) / 100, r4 = x => Math.round(x * 1e4) / 1e4;
+const num = v => v && typeof v === 'object' ? Number(v.value) : Number(v);
+const fee = (n, p) => r4(THETA * n * p * (1 - p));
+const ctDay = ms => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago' }).format(new Date(ms));
+const ctTime = ms => new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit' }).format(new Date(ms));
+const rec = () => ({ n: 0, w: 0, sum: 0, cost: 0 });
+
+function signer(keyId, secretB64) {
+  if (!keyId || !secretB64) return null;
+  const seed = Buffer.from(secretB64, 'base64').subarray(0, 32);
+  if (seed.length !== 32) return null;
+  const key = crypto.createPrivateKey({ key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), seed]), format: 'der', type: 'pkcs8' });
+  return (method, path) => { const ts = String(Date.now()); return { 'X-PM-Access-Key': keyId, 'X-PM-Timestamp': ts, 'X-PM-Signature': crypto.sign(null, Buffer.from(ts + method + path), key).toString('base64') }; };
+}
+
+function bookOf(b) { // YES book: best bid/ask and the shares resting there
+  const d = (b && (b.marketData || b)) || {};
+  const lv = a => (Array.isArray(a) ? a : []).map(x => ({ p: num(x.px), s: Number(x.qty) })).filter(x => x.p > 0 && x.s > 0);
+  const bids = lv(d.bids), asks = lv(d.offers || d.asks);
+  const bid = bids.length ? Math.max(...bids.map(x => x.p)) : 0, ask = asks.length ? Math.min(...asks.map(x => x.p)) : 0;
+  return { bid, ask, bidSize: bids.filter(x => x.p === bid).reduce((s, x) => s + x.s, 0), askSize: asks.filter(x => x.p === ask).reduce((s, x) => s + x.s, 0), state: d.state };
+}
+
+function create({ req, log = () => {}, say = async () => {}, cfg = () => ({}), money = x => '$' + x.toFixed(2), env = process.env, now = () => Date.now(), blocked = () => null }) {
+  const sign = signer(env.POLY_US_KEY_ID, env.POLY_US_SECRET);
+  const state = { all: rec(), hi: rec(), lo: rec(), day: { k: '', ...rec(), start: 0, stopped: false }, p: [], done: {}, noShort: '', cash: null, last: null };
+  let errAt = 0;
+  const err = (what, e) => { state.last = { at: now(), what, msg: String(e && e.message || e).replace(/X-PM-[A-Za-z-]+:[^,}]*/g, '').slice(0, 160) }; if (now() - errAt > 1800e3) { errAt = now(); log('POLYUS failed', what, state.last.msg); } };
+  const auth = async (method, path, body) => req(API + path, { method, body, headers: { ...sign(method, path.split('?')[0]), 'Idempotency-Key': crypto.randomUUID() } });
+  const on = () => !!sign && Number(cfg().POLY_LIVE) !== 0;
+
+  async function balance() { const r = await auth('GET', '/v1/account/balances'); const b = (r.balances || [])[0] || {}; state.cash = { cur: Number(b.currentBalance), bp: Number(b.buyingPower), at: now() }; return state.cash; }
+
+  function rollDay(cash) { const k = ctDay(now()); if (state.day.k !== k) state.day = { k, ...rec(), start: cash, stopped: false }; if (!state.day.start && cash) state.day.start = cash; }
+
+  async function markets(close) { // the 15-min crypto Up/Down markets that close at `close` (s)
+    const q = `active=true&closed=false&limit=100&endDateMin=${new Date((close - 60) * 1000).toISOString()}&endDateMax=${new Date((close + 60) * 1000).toISOString()}`;
+    const r = await req(`${GW}/v1/markets?${q}`); const list = Array.isArray(r) ? r : (r.markets || r.data || []);
+    return list.filter(m => /up or down 15m/i.test(m.question || '') && /^cpc/i.test(m.slug || '') && Math.abs(Date.parse(m.endDate) / 1000 - close) <= 60);
+  }
+
+  async function enter(m, close) {
+    const C = cfg(), lo = Number(C.LATE_MIN) || 0.9, hi = Number(C.LATE_MAX) || 0.99, maxN = (C.LATE_MAXN | 0) || 2, slug = m.slug, coin = String(m.question).split(' ')[0].toUpperCase();
+    state.done[slug] = now();
+    const B = bookOf(await req(`${GW}/v1/markets/${slug}/book`));
+    if (B.state && B.state !== 'MARKET_STATE_OPEN') return log('POLYUS skip', slug, B.state);
+    const midY = (B.bid && B.ask) ? (B.bid + B.ask) / 2 : (B.ask || B.bid); if (!midY) return log('POLYUS skip', slug, 'empty book');
+    const up = midY >= 0.5;
+    if (!up && state.noShort === state.day.k) return log('POLYUS skip', slug, 'Down favorite — selling YES was refused today');
+    const px = up ? B.ask : r4(1 - B.bid), size = up ? B.askSize : B.bidSize, yesPx = up ? B.ask : B.bid; // px = what one contract of the favorite costs
+    if (!(px > 0) || !(yesPx > 0)) return log('POLYUS skip', slug, 'no price');
+    if (px < lo) return log('POLYUS skip', slug, px, `leader under ${Math.round(lo * 100)}¢`);
+    if (px > hi) return log('POLYUS skip', slug, px, `over ${Math.round(hi * 100)}¢`);
+    let n = px >= 0.95 ? maxN : 1; n = Math.min(n, Math.floor(size)); if (n < 1) return log('POLYUS skip', slug, px, 'nobody offering a full contract');
+    const cash = state.cash && now() - state.cash.at < 120e3 ? state.cash : await balance(); rollDay(cash.cur);
+    const open = state.p.reduce((s, x) => s + x.cost, 0), money0 = cash.bp + open;
+    while (n > 0 && open + n * px + fee(n, px) > 0.6 * money0) n--;
+    if (n < 1 || n * px + fee(n, px) > cash.bp - 0.5) return log('POLYUS skip', slug, 'room', r2(cash.bp), 'open', r2(open));
+    const why = blocked(); if (why) return log('POLYUS skip', slug, why);
+    const body = { marketSlug: slug, side: up ? 'BID' : 'ASK', price: { value: yesPx.toFixed(3), currency: 'USD' }, quantity: String(n), time_in_force: 'TIME_IN_FORCE_IMMEDIATE_OR_CANCEL' };
+    let r; try { r = await auth('POST', '/v2/orders', body); }
+    catch (e) { if (!up && /-> 4\d\d/.test(e.message)) { state.noShort = state.day.k; log('POLYUS short refused — Up favorites only for today', slug); } return err(`order ${slug}`, e); }
+    const ex = (r.executions || []).filter(x => x.order); const o = ex.length ? ex[ex.length - 1].order : {};
+    const filled = Number(o.cumQuantity) || (r.executions || []).reduce((s, x) => s + (Number(x.lastShares) || 0), 0);
+    log('POLYUS ORDER', slug, body.side, n, yesPx, '->', JSON.stringify({ id: r.id, filled, avg: num(o.avgPx), state: o.state, pending: r.pending }));
+    if (!(filled > 0)) return log('POLYUS not filled', slug, up ? 'Up' : 'Down', px);
+    const avgY = num(o.avgPx) || yesPx, fpx = r4(up ? avgY : 1 - avgY), f = fee(filled, fpx);
+    const pos = { slug, coin, up, px: fpx, n: filled, fee: f, cost: r2(filled * fpx + f), c: close * 1000, at: now(), id: r.id };
+    state.p.push(pos); state.cash = null;
+    return pos;
+  }
+
+  function book(pos, upWon) {
+    const won = pos.up === upWon, pl = r2(won ? pos.n * (1 - pos.px) - pos.fee : -pos.n * pos.px - pos.fee);
+    for (const R of [state.all, pos.px >= 0.95 ? state.hi : state.lo, state.day]) { R.n++; if (won) R.w++; R.sum = r2(R.sum + pl); R.cost = r2(R.cost + pos.cost); }
+    if (!state.day.stopped && state.day.start > 0 && -state.day.sum >= 0.5 * state.day.start) { state.day.stopped = true; say(`🛑 POLYMARKET day stop: down ${money(-state.day.sum)} today (50% of ${money(state.day.start)}). Real Polymarket buys resume at midnight CT.`); }
+    return { ...pos, won, pl };
+  }
+
+  async function settle() {
+    const due = state.p.filter(x => now() > x.c + 60e3); if (!due.length) return [];
+    const out = [];
+    for (const pos of due) {
+      try {
+        const s = await req(`${GW}/v1/markets/${pos.slug}/settlement`); const v = Number(s && s.settlement);
+        if (v === 1 || v === 0) { out.push(book(pos, v === 1)); state.p = state.p.filter(x => x !== pos); }
+      } catch (e) { if (!/-> 404/.test(e.message)) err(`settle ${pos.slug}`, e); else if (now() > pos.c + 6 * 3600e3) { state.p = state.p.filter(x => x !== pos); log('POLYUS no settlement after 6 h — dropped from the tally', pos.slug); } }
+    }
+    if (out.length) {
+      const A = state.all, D = state.day;
+      log('POLYUS RECORD', `n=${A.n} w=${A.w} sum=${A.sum} | 95+ n=${state.hi.n} sum=${state.hi.sum} | 90-94 n=${state.lo.n} sum=${state.lo.sum}`);
+      await say(`🟣 POLYMARKET RESULTS (real)\n${out.map(x => `${x.won ? '✅' : '❌'} ${x.coin} ${ctTime(x.c - WIN * 1000)} ${x.up ? 'UP' : 'DOWN'} ${x.n} @ ${Math.round(x.px * 1000) / 10}¢ ${x.pl >= 0 ? '+' : '−'}${money(Math.abs(x.pl))}`).join('\n')}\n📊 Today ${D.w}W·${D.n - D.w}L ${D.sum >= 0 ? '+' : '−'}${money(Math.abs(D.sum))} · all ${A.n} bets ${A.sum >= 0 ? '+' : '−'}${money(Math.abs(A.sum))}`);
+    }
+    return out;
+  }
+
+  async function tick() {
+    if (!on()) return;
+    const t = Math.floor(now() / 1000), start = Math.floor(t / WIN) * WIN, close = start + WIN, left = close - t;
+    if (left <= ENTRY_MAX && left >= ENTRY_MIN && !state.done[`w${start}`]) {
+      state.done[`w${start}`] = now();
+      if (state.day.stopped && state.day.k === ctDay(now())) log('POLYUS skip window — day stop');
+      else {
+        let list = []; try { list = await markets(close); } catch (e) { err('markets', e); }
+        if (!list.length) log('POLYUS no 15-min crypto markets found closing', new Date(close * 1000).toISOString());
+        const bought = [];
+        for (const m of list) { if (state.done[m.slug]) continue; try { const p = await enter(m, close); if (p && p.slug) bought.push(p); } catch (e) { err(`entry ${m.slug}`, e); } }
+        if (bought.length) await say(`🟣 POLYMARKET REAL BUY (12½-minute, same rule as Kalshi)\n${bought.map(x => `${x.up ? '⬆️' : '⬇️'} ${x.coin} 15-min · ${ctTime(x.c - WIN * 1000)} · ${x.n} ${x.up ? 'UP' : 'DOWN'} @ ${Math.round(x.px * 1000) / 10}¢ = ${money(x.cost)}`).join('\n')}`);
+      }
+    }
+    for (const [k, at] of Object.entries(state.done)) if (now() - at > 2 * 3600e3) delete state.done[k];
+    await settle();
+  }
+
+  async function selfCheck() {
+    if (!sign) { log('POLYUS keys not set (POLY_US_KEY_ID / POLY_US_SECRET) — real Polymarket trading off; paper continues'); return null; }
+    try { const c = await balance(); log('POLYUS SELFCHECK balance', c.cur, 'buying power', c.bp); return c; } catch (e) { err('selfcheck', e); return null; }
+  }
+
+  function lines() {
+    if (!sign) return '🟣 Polymarket REAL: waiting for API keys (POLY_US_KEY_ID / POLY_US_SECRET in Render)';
+    const A = state.all, D = state.day.k === ctDay(now()) ? state.day : rec(), f = v => `${v >= 0 ? '+' : '−'}${money(Math.abs(v))}`;
+    return `🟣 POLYMARKET REAL (${on() ? 'ON' : 'OFF — /set polylive 1'}; same rule as Kalshi)\n💰 Cash ${state.cash ? money(state.cash.cur) : '…'}\n📅 Today ${D.n} · ${D.w}W·${D.n - D.w}L · ${f(D.sum)}${state.day.stopped ? ' · 🛑 day stop' : ''}\n📊 All ${A.n} · ${A.w}W·${A.n - A.w}L · ${f(A.sum)} (95¢+ ${state.hi.n}: ${f(state.hi.sum)} · under 95¢ ${state.lo.n}: ${f(state.lo.sum)})\n⏳ ${state.p.length} open` + (state.last && now() - state.last.at < 3600e3 ? `\n⚠️ ${state.last.what}: ${state.last.msg}` : '');
+  }
+  function blob() { return { all: state.all, hi: state.hi, lo: state.lo, day: state.day, p: state.p, noShort: state.noShort }; }
+  function load(b) { if (!b || typeof b !== 'object') return; for (const k of ['all', 'hi', 'lo']) if (b[k] && typeof b[k].n === 'number') state[k] = { ...rec(), ...b[k] }; if (b.day && b.day.k) state.day = { ...rec(), start: 0, stopped: false, ...b.day }; if (Array.isArray(b.p)) state.p = b.p.filter(x => x && x.slug); state.noShort = b.noShort || ''; for (const x of state.p) state.done[x.slug] = x.at || now(); }
+  return { state, tick, settle, enter, markets, balance, selfCheck, lines, blob, load, live: on, hasKeys: () => !!sign };
+}
+
+module.exports = { create, signer, bookOf, fee };
