@@ -31,7 +31,8 @@ function create(o) {
   const S = { ready: false, off: false, dirty: false, savedAt: 0, asked: {} };
   const pause = ms => test || ms <= 0 ? Promise.resolve() : new Promise(r => setTimeout(r, ms));
   const ulog = (u, ...a) => log(`USER ${u.id}`, ...a);
-  const send = (id, text) => tg('sendMessage', { chat_id: id, text: String(text).slice(0, 4000) }).catch(() => ({ ok: false }));
+  const send = async (id, text) => { const r = await tg('sendMessage', { chat_id: id, text: String(text).slice(0, 4000) }).catch(e => ({ ok: false, error: e.message }));
+    log(`TG→USER ${id}`, r && r.ok ? 'sent' : 'NOT SENT ' + String(r && r.error || '').slice(0, 80), '|', String(text).split('\n')[0].slice(0, 60)); return r; }; // checks can see each user got their messages
   const sgn = v => `${v >= 0 ? '+' : '−'}${money(Math.abs(v))}`;
 
   // ---------- encryption ----------
@@ -237,7 +238,7 @@ function create(o) {
     await send(id, HELP); return true;
   }
   async function admin(t, raw) { // owner commands — returns a reply, or null when not a user command
-    const a = String(raw || '').trim().split(/\s+/), cmd = t.split(/\s+/)[0];
+    const a = String(raw || '').trim().split(/\s+/), cmd = t.split(/\s+/)[0].replace(/@\w+$/, '');
     if (cmd === '/adduser') {
       const id = a[1]; if (!/^-?\d{4,15}$/.test(id || '')) return 'Use: /adduser <telegram id> [name]  (the id is in the access request message)';
       if (Object.values(U).filter(x => x.status !== 'removed').length >= MAX_USERS && !U[id]) return `User limit (${MAX_USERS}) reached.`;

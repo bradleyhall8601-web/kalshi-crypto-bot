@@ -41,10 +41,16 @@ function bookOf(b) { // YES book: best bid/ask and the shares resting there
   return { bid, ask, bidSize: bids.filter(x => x.p === bid).reduce((s, x) => s + x.s, 0), askSize: asks.filter(x => x.p === ask).reduce((s, x) => s + x.s, 0), state: d.state };
 }
 
+const GCACHE = new Map(); // shared by every Polymarket instance (the owner's and each user's): public gateway reads are answered once for all
+const GTTL = u => /\/book$/.test(u) ? 800 : /\/settlement$/.test(u) ? 30e3 : /\/v1\/markets\?/.test(u) ? 20e3 : 0;
 function create({ req: req0, log = () => {}, say = async () => {}, cfg = () => ({}), money = x => '$' + x.toFixed(2), env = process.env, now = () => Date.now(), blocked = () => null }) {
   const sign = signer(env.POLY_US_KEY_ID, env.POLY_US_SECRET);
   const pause = ms => (env.BOT_TEST === '1' || ms <= 0) ? Promise.resolve() : new Promise(r => setTimeout(r, ms));
-  const req = async (url, o, tries = 0) => { try { return await req0(url, o); } catch (e) { if (/-> 429/.test(e.message) && tries < 3 && !(o && o.method === 'POST')) { await pause(700 * (tries + 1)); return req(url, o, tries + 1); } throw e; } }; // live 12/11 11:42: the gateway answered 429 to back-to-back book reads
+  const req1 = async (url, o, tries = 0) => { try { return await req0(url, o); } catch (e) { if (/-> 429/.test(e.message) && tries < 3 && !(o && o.method === 'POST')) { await pause(1500 * (tries + 1)); return req1(url, o, tries + 1); } throw e; } }; // live 12/11 2–3 PM: 700 ms steps still lost one coin a window to 429
+  const req = (url, o) => { const ttl = !(o && o.method && o.method !== 'GET') && url.startsWith(GW) && env.BOT_TEST !== '1' ? GTTL(url) : 0; if (!ttl) return req1(url, o);
+    const c = GCACHE.get(url); if (c && Date.now() - c.at < ttl) return c.p;
+    const p = req1(url, o); GCACHE.set(url, { at: Date.now(), p }); p.catch(() => { if (GCACHE.get(url) && GCACHE.get(url).p === p) GCACHE.delete(url); });
+    if (GCACHE.size > 300) for (const [k, v] of GCACHE) if (Date.now() - v.at > 60e3) GCACHE.delete(k); return p; }; // live 12/11 11:42: the gateway answered 429 to back-to-back book reads
   const state = { all: rec(), hi: rec(), lo: rec(), day: { k: '', ...rec(), start: 0, stopped: false }, p: [], done: {}, noShort: '', cash: null, last: null };
   let errAt = 0;
   const err = (what, e) => { state.last = { at: now(), what, msg: String(e && e.message || e).replace(/X-PM-[A-Za-z-]+:[^,}]*/g, '').replace(/Headers\.append:.*$/s, 'a request header was invalid (value hidden)').replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f-]{4,}/gi, '[key id]').slice(0, 160) }; if (now() - errAt > 60e3) { errAt = now(); log('POLYUS failed', what, state.last.msg); } };
@@ -112,7 +118,9 @@ function create({ req: req0, log = () => {}, say = async () => {}, cfg = () => (
   }
 
   async function settle() {
-    const due = state.p.filter(x => now() > x.c + 60e3); if (!due.length) return [];
+    const left = WIN - Math.floor(now() / 1000) % WIN; if (left <= ENTRY_MAX + 5 && left >= ENTRY_MIN - 5) return []; // keep the gateway's rate limit for the buys
+    const due = state.p.filter(x => now() > x.c + 60e3 && !(x.nx > now())); if (!due.length) return [];
+    for (const x of due) x.nx = now() + 45e3; // ask again at most every 45 s per bet (live 12/11: polling every 10 s drew 429s)
     const out = [];
     for (const pos of due) {
       try {

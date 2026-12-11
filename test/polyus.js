@@ -76,7 +76,8 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
   console.log('\n3. Settlement');
   T = (CLOSE + 90) * 1000; await U.tick(); ok(U.state.p.length === 2, 'still open until Polymarket posts the settlement');
   settle['cpc-btc-updown-15m-x'] = 1; settle['cpceth-eth-updown-15m-x'] = 1; // Up won both → BTC Up won, ETH Down lost
-  await U.tick();
+  T += 20e3; await U.tick(); ok(U.state.p.length === 2, 'asks again at most every 45 s per bet (gateway rate limit)');
+  T += 30e3; await U.tick();
   const exp = Math.round((2 * 0.03 - polyus.fee(2, 0.97)) * 100) / 100 + Math.round((-0.93 - polyus.fee(1, 0.93)) * 100) / 100;
   ok(U.state.p.length === 0 && U.state.all.n === 2 && U.state.all.w === 1 && Math.abs(U.state.all.sum - exp) < 0.011 && U.state.hi.n === 1 && U.state.lo.n === 1, 'BTC won, ETH lost, after fees; split by band', JSON.stringify(U.state.all));
   ok(/POLYMARKET RESULTS \(real\)/.test(said[said.length - 1]) && /✅ BTC/.test(said[said.length - 1]) && /❌ ETH/.test(said[said.length - 1]), 'results reported', said[said.length - 1]);
@@ -96,7 +97,9 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
 
   console.log('\n5. Day stop at −50%');
   const D = polyus.create({ req, env, cfg: () => C, now: () => T, say: async t => said.push(t) }); D.state.day = { k: new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago' }).format(new Date(T)), n: 0, w: 0, sum: -17, cost: 0, start: 35, stopped: false };
-  D.state.p.push({ slug: 's', coin: 'BTC', up: true, px: 0.97, n: 2, fee: 0.01, cost: 1.95, c: T - 120e3, at: T }); settle.s = 0; await D.settle();
+  D.state.p.push({ slug: 's', coin: 'BTC', up: true, px: 0.97, n: 2, fee: 0.01, cost: 1.95, c: T - 120e3, at: T }); settle.s = 0;
+  { const left = 900 - Math.floor(T / 1000) % 900; ok(left <= 160 && (await D.settle()).length === 0 && D.state.p.length === 1, 'no settlement reads during the buying seconds'); T += 300e3; }
+  await D.settle();
   ok(D.state.day.stopped && said.some(t => /POLYMARKET day stop/.test(t)), 'losing half the day\'s starting money stops real Polymarket buys until midnight');
 
   console.log('\n6. Restart');
