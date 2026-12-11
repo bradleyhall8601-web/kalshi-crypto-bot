@@ -13,7 +13,7 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
   const pk = crypto.generateKeyPairSync('ed25519'), seed = pk.privateKey.export({ format: 'der', type: 'pkcs8' }).subarray(16);
   const PSEC = Buffer.concat([seed, pk.publicKey.export({ format: 'der', type: 'spki' }).subarray(12)]).toString('base64');
   let T = Date.parse('2026-12-11T20:00:00Z');
-  const X = { cash: 2000, orders: [], result: {}, fill: true, refuse: false }; // cash in cents
+  const X = { cash: 2000, orders: [], result: {}, fill: true, refuse: false, transfers: [], idx: {} }; // cash in cents
   const req = async (url, o = {}) => {
     const h = o.headers || {}, m = o.method || 'GET';
     if (url.startsWith('https://k.test')) {
@@ -21,9 +21,10 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
       if (h['KALSHI-ACCESS-KEY'] !== 'good-key') throw new Error(`${m} ${url} -> 401: unauthorized`);
       const ts = h['KALSHI-ACCESS-TIMESTAMP'], ok2 = crypto.verify(null, Buffer.from(ts + m + '/trade-api/v2' + path.split('?')[0]), kp.publicKey, Buffer.from(h['KALSHI-ACCESS-SIGNATURE'], 'base64'));
       if (!ok2) throw new Error(`${m} ${url} -> 401: bad signature`);
-      if (path === '/portfolio/balance') return { balance: X.cash, balance_breakdown: [{ exchange_index: 0, balance: X.cash }] };
-      if (path.startsWith('/markets/')) { const tk = path.split('/')[2]; return { market: { ticker: tk, exchange_index: 0, result: X.result[tk] || '' } }; }
-      if (path === '/portfolio/events/orders' && m === 'POST') { if (X.refuse) throw new Error('POST -> 400: refused'); X.orders.push(o.body); if (!X.fill) return { fill_count: '0.00' }; X.cash -= Math.round(Number(o.body.count) * (o.body.side === 'bid' ? Number(o.body.price) : 1 - Number(o.body.price)) * 100 + 1); return { fill_count: o.body.count, average_fill_price: o.body.price, average_fee_paid: '0.0050' }; }
+      if (path === '/portfolio/balance') return { balance: X.cash, balance_breakdown: X.sh ? Object.entries(X.sh).map(([k, v]) => ({ exchange_index: Number(k), balance: v })) : [{ exchange_index: 0, balance: X.cash }] };
+      if (path === '/portfolio/intra_exchange_instance_transfer' && m === 'POST') { X.transfers.push(o.body); const c = Math.round(o.body.amount / 100); X.sh[o.body.source_exchange_shard] -= c; X.sh[o.body.destination_exchange_shard] = (X.sh[o.body.destination_exchange_shard] || 0) + c; return {}; }
+      if (path.startsWith('/markets/')) { const tk = path.split('/')[2]; return { market: { ticker: tk, exchange_index: X.idx[tk] || 0, result: X.result[tk] || '' } }; }
+      if (path === '/portfolio/events/orders' && m === 'POST') { if (X.refuse) throw new Error('POST -> 400: refused'); if (X.sh && !((X.sh[o.body.exchange_index] || 0) >= Number(o.body.count) * 100)) throw new Error('POST -> 400: insufficient_balance'); X.orders.push(o.body); if (!X.fill) return { fill_count: '0.00' }; X.cash -= Math.round(Number(o.body.count) * (o.body.side === 'bid' ? Number(o.body.price) : 1 - Number(o.body.price)) * 100 + 1); return { fill_count: o.body.count, average_fill_price: o.body.price, average_fee_paid: '0.0050' }; }
       throw new Error('unexpected ' + path);
     }
     if (url.startsWith('https://api.polymarket.us/v1/account/balances')) { if (h['X-PM-Access-Key'] !== 'poly-key') throw new Error('GET -> 401: Invalid API key'); return { balances: [{ currentBalance: 31.5, buyingPower: 31.5 }] }; }
@@ -90,7 +91,11 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
   ok(X.orders.length === 3, 'under the 90¢ floor → no order');
   await US.signal({ ticker: 'KXSOL15M-A', ev: 'KXSOL15M-A', side: 'yes', px: 0.93, c: close }); await US.idle();
   ok(X.orders.length === 3, 'never buys the same market twice');
-  T += 10e3; await US.flush(); ok(/BOUGHT/.test(last('5551234').text) && (last('5551234').text.match(/\n/g) || []).length === 3, 'one buy message per window listing all buys');
+  X.sh = { 0: X.cash }; X.idx['KXBNB15M-S'] = 1; const nt = X.orders.length;
+  await US.signal({ ticker: 'KXBNB15M-S', ev: 'KXBNB15M-S', side: 'yes', px: 0.96, c: close }); await US.idle();
+  ok(X.transfers.length === 1 && X.transfers[0].destination_exchange_shard === 1 && X.orders.length === nt + 1 && X.orders[nt].exchange_index === 1, 'cash all on one exchange section, market on another → moves cash there first, then buys (live 12/11 4:42 PM fix)');
+  delete X.sh;
+  T += 10e3; await US.flush(); ok(/BOUGHT/.test(last('5551234').text) && (last('5551234').text.match(/\n/g) || []).length === 4, 'one buy message per window listing all buys');
   ok(!sent.some(x => String(x.chat_id) !== '5551234' && /BOUGHT/.test(x.text)), 'buys go only to that user');
 
   console.log('\n5. Results and the day stop');

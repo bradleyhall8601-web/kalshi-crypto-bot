@@ -139,12 +139,13 @@ function create(o) {
     while (count > 0 && count * lim + feeTotal(count, lim) > room) count--;
     if (count < 1) { ulog(u, 'skip', sig.ticker, 'no room', r2(room), 'cash', b.cash); return; }
     const need = count * lim + feeTotal(count, lim) + 0.02;
-    if ((b.shards[idx] || 0) < need && Object.keys(b.shards).length > 1) { // move cash to the market's exchange shard (as the owner's account does)
+    if ((b.shards[idx] || 0) < need && Object.keys(b.shards).length >= 1) { // move cash to the market's exchange shard (as the owner's account does) — live 12/11 4:42 PM: with all cash on one shard, every other market was refused (insufficient_balance)
       const [src, sc] = Object.entries(b.shards).filter(([k]) => Number(k) !== idx).sort((x, y) => y[1] - x[1])[0] || [];
-      const short = r2(need - (b.shards[idx] || 0) + 0.10);
+      let short = r2(need - (b.shards[idx] || 0) + 0.10); if (sc > short) short = r2(Math.min(sc, Math.max(short, 3 * need))); // enough for a few buys: one transfer per window, not one per coin
       if (src === undefined || sc < short) { ulog(u, 'skip', sig.ticker, 'cash on the wrong shard'); return; }
       try { await L.k.call('POST', '/portfolio/intra_exchange_instance_transfer', { source: 'event_contract', destination: 'event_contract', amount: Math.ceil(short * 10000), source_exchange_shard: Number(src), destination_exchange_shard: idx, client_transfer_id: crypto.randomUUID() }); }
-      catch (e) { ulog(u, 'skip', sig.ticker, 'shard transfer refused', hide(e)); return; }
+      catch (e) { ulog(u, 'skip', sig.ticker, 'shard transfer refused', hide(e)); if (/scope|forbidden|-> 403/.test(e.message) && !u.warnScope) { u.warnScope = 1; dirty(); await send(u.id, '⚠️ Some buys are skipped: your Kalshi key isn\'t allowed to move cash between Kalshi\'s exchange sections. In Kalshi, create a key with transfer permission (or full access) and send /link to replace it.'); } return; }
+      ulog(u, 'moved', money(short), 'to shard', idx);
     }
     const why = blocked() || (S.off ? 'users off' : u.paused ? 'paused' : null); if (why) return;
     const body = { ticker: sig.ticker, side: sig.side === 'yes' ? 'bid' : 'ask', count: count.toFixed(2), price: (sig.side === 'yes' ? lim : 1 - lim).toFixed(4), time_in_force: 'immediate_or_cancel', self_trade_prevention_type: 'taker_at_cross', client_order_id: 'kusr-' + crypto.randomUUID(), exchange_index: idx };
