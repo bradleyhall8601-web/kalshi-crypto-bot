@@ -42,12 +42,12 @@ function bookOf(b) { // YES book: best bid/ask and the shares resting there
 }
 
 const GCACHE = new Map(); // shared by every Polymarket instance (the owner's and each user's): public gateway reads are answered once for all
-const GTTL = u => /\/book$/.test(u) ? 800 : /\/settlement$/.test(u) ? 30e3 : /\/v1\/markets\?/.test(u) ? 20e3 : 0;
+const GTTL = u => /\/book$/.test(u) ? 6000 : /\/settlement$/.test(u) ? 30e3 : /\/v1\/markets\?/.test(u) ? 20e3 : 0;
 function create({ req: req0, log = () => {}, say = async () => {}, cfg = () => ({}), money = x => '$' + x.toFixed(2), env = process.env, now = () => Date.now(), blocked = () => null }) {
   const sign = signer(env.POLY_US_KEY_ID, env.POLY_US_SECRET);
   const pause = ms => (env.BOT_TEST === '1' || ms <= 0) ? Promise.resolve() : new Promise(r => setTimeout(r, ms));
   const req1 = async (url, o, tries = 0) => { try { return await req0(url, o); } catch (e) { if (/-> 429/.test(e.message) && tries < 3 && !(o && o.method === 'POST')) { await pause(1500 * (tries + 1)); return req1(url, o, tries + 1); } throw e; } }; // live 12/11 2–3 PM: 700 ms steps still lost one coin a window to 429
-  const req = (url, o) => { const ttl = !(o && o.method && o.method !== 'GET') && url.startsWith(GW) && env.BOT_TEST !== '1' ? GTTL(url) : 0; if (!ttl) return req1(url, o);
+  const req = (url, o) => { const ttl = !(o && o.method && o.method !== 'GET') && !(o && o.fresh) && url.startsWith(GW) && env.BOT_TEST !== '1' ? GTTL(url) : 0; if (!ttl) return req1(url, o);
     const c = GCACHE.get(url); if (c && Date.now() - c.at < ttl) return c.p;
     const p = req1(url, o); GCACHE.set(url, { at: Date.now(), p }); p.catch(() => { if (GCACHE.get(url) && GCACHE.get(url).p === p) GCACHE.delete(url); });
     if (GCACHE.size > 300) for (const [k, v] of GCACHE) if (Date.now() - v.at > 60e3) GCACHE.delete(k); return p; }; // live 12/11 11:42: the gateway answered 429 to back-to-back book reads
@@ -97,7 +97,7 @@ function create({ req: req0, log = () => {}, say = async () => {}, cfg = () => (
     let res;
     try { res = await place(yesPx, n);
       if (!(res.filled > 0)) {
-        const B2 = bookOf(await req(`${GW}/v1/markets/${slug}/book`)), y2 = up ? B2.ask : B2.bid, p2 = up ? y2 : r4(1 - y2), m2 = (B2.bid && B2.ask) ? (B2.bid + B2.ask) / 2 : 0.5;
+        const B2 = bookOf(await req(`${GW}/v1/markets/${slug}/book`, { fresh: true })), y2 = up ? B2.ask : B2.bid, p2 = up ? y2 : r4(1 - y2), m2 = (B2.bid && B2.ask) ? (B2.bid + B2.ask) / 2 : 0.5;
         if (y2 > 0 && (m2 >= 0.5) === up && p2 <= Math.min(hi, px + 0.03) && p2 >= lo && open + n * p2 + fee(n, p2) <= 0.6 * money0) res = await place(y2, n);
         else log('POLYUS no retry', slug, up ? 'Up' : 'Down', 'now', p2);
       } }
