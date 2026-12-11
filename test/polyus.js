@@ -16,6 +16,7 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
   ok(h['X-PM-Access-Key'] === 'key-123' && /^\d{13}$/.test(h['X-PM-Timestamp']) && crypto.verify(null, Buffer.from(h['X-PM-Timestamp'] + 'POST/v2/orders'), publicKey, Buffer.from(h['X-PM-Signature'], 'base64')), 'Ed25519 signature over timestamp+method+path verifies with the public key');
   ok(polyus.signer('', '') === null && polyus.create({ req: async () => ({}), env: {} }).hasKeys() === false, 'no keys → no signer, real trading off');
   ok(polyus.signer(' key-123 \n', env.POLY_US_SECRET.slice(0, 20) + '\n ' + env.POLY_US_SECRET.slice(20) + ' ') !== null, 'stray spaces and line breaks from copy-paste are ignored');
+  { const hh = polyus.signer('308635ac-e536-4ca1-9bab-6\n2854282c747', env.POLY_US_SECRET)('GET', '/x'); ok(hh['X-PM-Access-Key'] === '308635ac-e536-4ca1-9bab-62854282c747', 'a Key ID saved with a line break inside it still works'); }
   ok(/POLY_US_KEY_ID is missing/.test(polyus.keyProblem('', 'abc')) && /decodes to \d+ bytes/.test(polyus.keyProblem('k', 'abcd')) && !polyus.keyProblem('k', env.POLY_US_SECRET), 'says exactly which key part is wrong, without the value');
   ok(Math.abs(polyus.fee(2, 0.97) - 0.0695 * 2 * 0.97 * 0.03) < 1e-4, 'fee = 0.0695 × contracts × p × (1−p) (API traders)');
 

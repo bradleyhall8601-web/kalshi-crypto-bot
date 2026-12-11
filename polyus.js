@@ -17,7 +17,7 @@ const ctTime = ms => new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chica
 const rec = () => ({ n: 0, w: 0, sum: 0, cost: 0 });
 
 function keyProblem(keyId, secretB64) { // why the keys can't be used — never includes a key value
-  const id = String(keyId || '').trim(), sec = String(secretB64 || '').replace(/\s+/g, '');
+  const id = String(keyId || '').replace(/\s+/g, ''), sec = String(secretB64 || '').replace(/\s+/g, '');
   if (!id && !sec) return 'neither POLY_US_KEY_ID nor POLY_US_SECRET is set';
   if (!id) return 'POLY_US_KEY_ID is missing or empty';
   if (!sec) return 'POLY_US_SECRET is missing or empty';
@@ -27,7 +27,7 @@ function keyProblem(keyId, secretB64) { // why the keys can't be used — never 
 }
 function signer(keyId, secretB64) {
   if (keyProblem(keyId, secretB64)) return null;
-  keyId = String(keyId).trim();
+  keyId = String(keyId).replace(/\s+/g, '');
   const seed = Buffer.from(String(secretB64).replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/'), 'base64').subarray(0, 32);
   const key = crypto.createPrivateKey({ key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), seed]), format: 'der', type: 'pkcs8' });
   return (method, path) => { const ts = String(Date.now()); return { 'X-PM-Access-Key': keyId, 'X-PM-Timestamp': ts, 'X-PM-Signature': crypto.sign(null, Buffer.from(ts + method + path), key).toString('base64') }; };
@@ -45,7 +45,7 @@ function create({ req, log = () => {}, say = async () => {}, cfg = () => ({}), m
   const sign = signer(env.POLY_US_KEY_ID, env.POLY_US_SECRET);
   const state = { all: rec(), hi: rec(), lo: rec(), day: { k: '', ...rec(), start: 0, stopped: false }, p: [], done: {}, noShort: '', cash: null, last: null };
   let errAt = 0;
-  const err = (what, e) => { state.last = { at: now(), what, msg: String(e && e.message || e).replace(/X-PM-[A-Za-z-]+:[^,}]*/g, '').slice(0, 160) }; if (now() - errAt > 1800e3) { errAt = now(); log('POLYUS failed', what, state.last.msg); } };
+  const err = (what, e) => { state.last = { at: now(), what, msg: String(e && e.message || e).replace(/X-PM-[A-Za-z-]+:[^,}]*/g, '').replace(/Headers\.append:.*$/s, 'a request header was invalid (value hidden)').replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f-]{4,}/gi, '[key id]').slice(0, 160) }; if (now() - errAt > 1800e3) { errAt = now(); log('POLYUS failed', what, state.last.msg); } };
   const auth = async (method, path, body) => req(API + path, { method, body, headers: { ...sign(method, path.split('?')[0]), 'Idempotency-Key': crypto.randomUUID() } });
   const on = () => !!sign && Number(cfg().POLY_LIVE) !== 0;
 
