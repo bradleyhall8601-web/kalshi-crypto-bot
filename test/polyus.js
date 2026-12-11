@@ -24,12 +24,12 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
   const START = 1797003900, CLOSE = START + 900; let T = (CLOSE - 150) * 1000;
   const iso = s => new Date(s * 1000).toISOString();
   const M = [
-    { slug: 'cpc-btc-updown-15m-x', question: 'BTC Up or Down 15m', endDate: iso(CLOSE) },
-    { slug: 'cpceth-eth-updown-15m-x', question: 'ETH Up or Down 15m', endDate: iso(CLOSE) },
-    { slug: 'cpcsol-sol-updown-15m-x', question: 'SOL Up or Down 15m', endDate: iso(CLOSE) },
-    { slug: 'cpcxrp-xrp-updown-15m-x', question: 'XRP Up or Down 15m', endDate: iso(CLOSE) },
-    { slug: 'cpausp-gold-updown-15m-x', question: 'Gold Up or Down 15m', endDate: iso(CLOSE) },
-    { slug: 'cpc-btc-updown-5m-x', question: 'BTC Up or Down 5m', endDate: iso(CLOSE) },
+    { slug: 'cpc-btc-updown-15m-x', question: 'BTC Up or Down 15m', endDate: iso(CLOSE + 1800), assetPriceTerms: { windowStart: iso(START), windowEnd: iso(CLOSE) } },
+    { slug: 'cpceth-eth-updown-15m-x', question: 'ETH Up or Down 15m', endDate: iso(CLOSE + 1800), assetPriceTerms: { windowStart: iso(START), windowEnd: iso(CLOSE) } },
+    { slug: 'cpcsol-sol-updown-15m-x', question: 'SOL Up or Down 15m', endDate: iso(CLOSE + 1800), assetPriceTerms: { windowStart: iso(START), windowEnd: iso(CLOSE) } },
+    { slug: 'cpcxrp-xrp-updown-15m-x', question: 'XRP Up or Down 15m', endDate: iso(CLOSE + 1800), assetPriceTerms: { windowStart: iso(START), windowEnd: iso(CLOSE) } },
+    { slug: 'cpausp-gold-updown-15m-x', question: 'Gold Up or Down 15m', endDate: iso(CLOSE + 1800), assetPriceTerms: { windowStart: iso(START), windowEnd: iso(CLOSE) } },
+    { slug: 'cpc-btc-updown-5m-x', question: 'BTC Up or Down 5m', endDate: iso(CLOSE + 1800), assetPriceTerms: { windowStart: iso(START), windowEnd: iso(CLOSE) } },
   ];
   const lv = (p, q) => ({ px: { value: String(p), currency: 'USD' }, qty: String(q) });
   const books = {
@@ -50,7 +50,7 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
       return { id: 'o' + orders.length, executions: [{ type: 'EXECUTION_TYPE_FILL', lastShares: String(q), order: { quantity: String(q), cumQuantity: String(q), avgPx: { value: px, currency: 'USD' }, state: 'ORDER_STATE_FILLED' } }] }; }
     throw new Error('unexpected ' + url); };
   const C = { LATE_MIN: 0.9, LATE_MAX: 0.99, LATE_MAXN: 2 };
-  const win = w => { for (const m of M) { m.slug = m.slug.replace(/-w\d+$/, '') + '-w' + w; m.endDate = iso(w + 900); } };
+  const win = w => { for (const m of M) { m.slug = m.slug.replace(/-w\d+$/, '') + '-w' + w; m.endDate = iso(w + 900 + 1800); m.assetPriceTerms = { windowStart: iso(w), windowEnd: iso(w + 900) }; } };
   const U = polyus.create({ req, env, cfg: () => C, now: () => T, say: async t => said.push(t), log: (...a) => logs.push(a.join(' ')) });
   await U.tick();
   const byCoin = Object.fromEntries(U.state.p.map(x => [x.coin, x]));

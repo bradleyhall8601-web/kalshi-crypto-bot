@@ -54,9 +54,11 @@ function create({ req, log = () => {}, say = async () => {}, cfg = () => ({}), m
   function rollDay(cash) { const k = ctDay(now()); if (state.day.k !== k) state.day = { k, ...rec(), start: cash, stopped: false }; if (!state.day.start && cash) state.day.start = cash; }
 
   async function markets(close) { // the 15-min crypto Up/Down markets that close at `close` (s)
-    const q = `active=true&closed=false&limit=100&endDateMin=${new Date((close - 60) * 1000).toISOString()}&endDateMax=${new Date((close + 60) * 1000).toISOString()}`;
+    // live 12/11: endDate is 30 min after the window closes; the window itself is assetPriceTerms.windowStart/windowEnd (gameStartTime = start)
+    const q = `active=true&closed=false&limit=100&endDateMin=${new Date((close - 60) * 1000).toISOString()}&endDateMax=${new Date((close + 40 * 60) * 1000).toISOString()}`;
     const r = await req(`${GW}/v1/markets?${q}`); const list = Array.isArray(r) ? r : (r.markets || r.data || []);
-    return list.filter(m => /up or down 15m/i.test(m.question || '') && /^cpc/i.test(m.slug || '') && Math.abs(Date.parse(m.endDate) / 1000 - close) <= 60);
+    const closeOf = m => { const t = m.assetPriceTerms || {}; const we = Date.parse(t.windowEnd); if (we) return we / 1000; const gs = Date.parse(m.gameStartTime); if (gs) return gs / 1000 + WIN; return Date.parse(m.endDate) / 1000 - 1800; };
+    return list.filter(m => /up or down 15m/i.test(m.question || '') && /^cpc/i.test(m.slug || '') && Math.abs(closeOf(m) - close) <= 60);
   }
 
   async function enter(m, close) {
