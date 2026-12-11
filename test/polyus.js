@@ -39,31 +39,40 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
     'cpcxrp-xrp-updown-15m-x': { bids: [lv(0.995, 30)], offers: [lv(0.996, 30)] }, // over 99¢ → skip
   };
   const orders = [], settle = {}, said = [], logs = [];
-  let cash = 35, shortOk = true;
+  let cash = 35, shortOk = true, dry = 0;
   const req = async (url, o = {}) => {
     if (url.includes('/v1/markets?')) return { markets: M };
-    let m = url.match(/\/v1\/markets\/([^/]+)\/book$/); if (m) return { marketData: { marketSlug: m[1], state: 'MARKET_STATE_OPEN', ...books[m[1].replace(/-w\d+$/, '')] } };
+    let m = url.match(/\/v1\/markets\/([^/]+)\/book$/); if (m) return { marketData: { marketSlug: m[1], state: 'MARKET_STATE_OPEN', ...books[m[1].replace(/-w\w+$/, '')] } };
     m = url.match(/\/v1\/markets\/([^/]+)\/settlement$/); if (m) { if (!(m[1] in settle)) throw new Error('GET -> 404: not settled'); return { slug: m[1], settlement: settle[m[1]] }; }
     if (url.endsWith('/v1/account/balances')) { ok.authSeen = o.headers && o.headers['X-PM-Signature']; return { balances: [{ currentBalance: cash, buyingPower: cash, currency: 'USD' }] }; }
     if (url.endsWith('/v2/orders')) { orders.push(o.body); if (o.body.side === 'ASK' && !shortOk) throw new Error('POST -> 400: insufficient position');
-      const q = Number(o.body.quantity), px = o.body.price.value; cash -= q * (o.body.side === 'BID' ? Number(px) : 1 - Number(px));
+      const q = Number(o.body.quantity), lim = Number(o.body.price.value), bk = books[o.body.marketSlug.replace(/-w\w+$/, '')] || {}, best = o.body.side === 'BID' ? Math.min(...(bk.offers || []).map(x => Number(x.px.value))) : Math.max(...(bk.bids || []).map(x => Number(x.px.value)));
+      if (dry > 0) { dry--; return { id: 'x' + orders.length, executions: [{ type: 'EXECUTION_TYPE_EXPIRED', lastShares: '0', order: { quantity: String(q), cumQuantity: '0', avgPx: { value: '0.0000', currency: 'USD' }, state: 'ORDER_STATE_EXPIRED' } }] }; }
+      if (o.body.side === 'BID' ? best > lim : best < lim) return { id: 'x', executions: [{ order: { cumQuantity: '0', state: 'ORDER_STATE_EXPIRED' } }] };
+      const px = String(best); cash -= q * (o.body.side === 'BID' ? best : 1 - best);
       return { id: 'o' + orders.length, executions: [{ type: 'EXECUTION_TYPE_FILL', lastShares: String(q), order: { quantity: String(q), cumQuantity: String(q), avgPx: { value: px, currency: 'USD' }, state: 'ORDER_STATE_FILLED' } }] }; }
     throw new Error('unexpected ' + url); };
   const C = { LATE_MIN: 0.9, LATE_MAX: 0.99, LATE_MAXN: 2 };
-  const win = w => { for (const m of M) { m.slug = m.slug.replace(/-w\d+$/, '') + '-w' + w; m.endDate = iso(w + 900 + 1800); m.assetPriceTerms = { windowStart: iso(w), windowEnd: iso(w + 900) }; } };
+  const win = w => { for (const m of M) { m.slug = m.slug.replace(/-w\w+$/, '') + '-w' + w; m.endDate = iso(w + 900 + 1800); m.assetPriceTerms = { windowStart: iso(w), windowEnd: iso(w + 900) }; } };
   { const F = polyus.create({ req, env, cfg: () => C, now: () => T, log: () => {} }); ok(F.state.noShort === '' && F.state.day.k === '', 'fresh start: no day yet'); const o0 = orders.length; await F.tick(); ok(orders.slice(o0).some(o => o.side === 'ASK'), 'fresh start still tries Down favorites (live 12/11 11:27: an empty day was read as "Down refused today")'); orders.length = o0; cash = 35; }
   const U = polyus.create({ req, env, cfg: () => C, now: () => T, say: async t => said.push(t), log: (...a) => logs.push(a.join(' ')) });
   await U.tick();
   const byCoin = Object.fromEntries(U.state.p.map(x => [x.coin, x]));
   ok(orders.length === 2, 'two real orders: BTC and ETH only', JSON.stringify(orders));
-  ok(byCoin.BTC && byCoin.BTC.up && byCoin.BTC.n === 2 && byCoin.BTC.px === 0.97 && orders[0].side === 'BID' && orders[0].price.value === '0.970' && orders[0].quantity === '2' && orders[0].time_in_force === 'TIME_IN_FORCE_IMMEDIATE_OR_CANCEL', 'BTC Up at 97¢ → BID 2 at 0.970, immediate-or-cancel', JSON.stringify(orders[0]));
-  ok(byCoin.ETH && !byCoin.ETH.up && byCoin.ETH.n === 1 && byCoin.ETH.px === 0.93 && orders[1].side === 'ASK' && orders[1].price.value === '0.070', 'ETH Down favorite (NO 93¢) → ASK 1 YES at 0.070', JSON.stringify(orders[1]));
+  ok(byCoin.BTC && byCoin.BTC.up && byCoin.BTC.n === 2 && byCoin.BTC.px === 0.97 && orders[0].side === 'BID' && orders[0].price.value === '0.980' && orders[0].quantity === '2' && orders[0].time_in_force === 'TIME_IN_FORCE_IMMEDIATE_OR_CANCEL', 'BTC Up at 97¢ → BID 2, limit 98¢ (1¢ grace), immediate-or-cancel, filled at 97¢', JSON.stringify(orders[0]));
+  ok(byCoin.ETH && !byCoin.ETH.up && byCoin.ETH.n === 1 && byCoin.ETH.px === 0.93 && orders[1].side === 'ASK' && orders[1].price.value === '0.060', 'ETH Down favorite (NO 93¢) → ASK 1 YES, limit 0.060 (1¢ grace), filled at 0.07', JSON.stringify(orders[1]));
   ok(!byCoin.SOL && logs.some(l => /POLYUS skip cpcsol.*leader under 90¢/.test(l)) && !byCoin.XRP && logs.some(l => /over 99¢/.test(l)), 'SOL 72¢ and XRP 99.6¢ skipped by the same rule');
   ok(!orders.some(o => /gold|-5m-/.test(o.marketSlug)), 'gold and 5-min markets never traded');
   ok(said.length === 1 && /POLYMARKET REAL BUY/.test(said[0]) && /BTC/.test(said[0]) && /ETH/.test(said[0]), 'buy reported to Telegram', said[0]);
   ok(!!ok.authSeen, 'account calls are signed');
   const n0 = orders.length; await U.tick(); ok(orders.length === n0, 'one try per window');
 
+  { // missed fill → one re-quote and retry (live 12/11 11:57: 3 of 3 expired at the exact quote)
+    const R2 = polyus.create({ req, env, cfg: () => C, now: () => T, say: async () => {}, log: (...a) => logs.push(a.join(' ')) }); const o0 = orders.length; dry = 1; const sv = M.map(m => m.slug);
+    for (const m of M) m.slug = m.slug.replace(/-w\w+$/, '') + '-wr'; books['cpc-btc-updown-15m-x'] = { bids: [lv(0.96, 30)], offers: [lv(0.97, 30)] }; delete books['cpceth-eth-updown-15m-x'];
+    await R2.tick(); const btc = orders.slice(o0).filter(o => /btc/.test(o.marketSlug));
+    ok(btc.length === 2 && R2.state.p.some(x => x.coin === 'BTC' && x.n === 2 && x.px === 0.97), 'first try expired → re-quoted and retried → filled', JSON.stringify(btc));
+    M.forEach((m, i) => { m.slug = sv[i]; }); books['cpceth-eth-updown-15m-x'] = { bids: [lv(0.07, 30)], offers: [lv(0.09, 30)] }; orders.length = o0; cash = 35 - 2 * 0.97 - 0.93; }
   console.log('\n3. Settlement');
   T = (CLOSE + 90) * 1000; await U.tick(); ok(U.state.p.length === 2, 'still open until Polymarket posts the settlement');
   settle['cpc-btc-updown-15m-x'] = 1; settle['cpceth-eth-updown-15m-x'] = 1; // Up won both → BTC Up won, ETH Down lost

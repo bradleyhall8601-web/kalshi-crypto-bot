@@ -81,12 +81,22 @@ function create({ req: req0, log = () => {}, say = async () => {}, cfg = () => (
     while (n > 0 && open + n * px + fee(n, px) > 0.6 * money0) n--;
     if (n < 1 || n * px + fee(n, px) > cash.bp - 0.5) return log('POLYUS skip', slug, 'room', r2(cash.bp), 'open', r2(open));
     const why = blocked(); if (why) return log('POLYUS skip', slug, why);
-    const body = { marketSlug: slug, side: up ? 'BID' : 'ASK', price: { value: yesPx.toFixed(3), currency: 'USD' }, quantity: String(n), time_in_force: 'TIME_IN_FORCE_IMMEDIATE_OR_CANCEL' };
-    let r; try { r = await auth('POST', '/v2/orders', body); }
+    // live 12/11 11:57: IOC at exactly the quoted price expired unfilled 3 of 3 — like Kalshi, allow 1¢ of grace, then one re-quote and retry up to 3¢ above the quote (never past latemax)
+    const place = async (yp, q) => { const lim = r4(up ? Math.min(hi, yp + 0.01) : Math.max(1 - hi, yp - 0.01));
+      const body = { marketSlug: slug, side: up ? 'BID' : 'ASK', price: { value: lim.toFixed(3), currency: 'USD' }, quantity: String(q), time_in_force: 'TIME_IN_FORCE_IMMEDIATE_OR_CANCEL' };
+      const r = await auth('POST', '/v2/orders', body); const ex = (r.executions || []).filter(x => x.order); const o = ex.length ? ex[ex.length - 1].order : {};
+      const filled = Number(o.cumQuantity) || (r.executions || []).reduce((s2, x) => s2 + (Number(x.lastShares) || 0), 0);
+      log('POLYUS ORDER', slug, body.side, q, 'limit', lim, '->', JSON.stringify({ id: r.id, filled, avg: num(o.avgPx), state: o.state, pending: r.pending }));
+      return { r, o, filled, lim }; };
+    let res;
+    try { res = await place(yesPx, n);
+      if (!(res.filled > 0)) {
+        const B2 = bookOf(await req(`${GW}/v1/markets/${slug}/book`)), y2 = up ? B2.ask : B2.bid, p2 = up ? y2 : r4(1 - y2), m2 = (B2.bid && B2.ask) ? (B2.bid + B2.ask) / 2 : 0.5;
+        if (y2 > 0 && (m2 >= 0.5) === up && p2 <= Math.min(hi, px + 0.03) && p2 >= lo && open + n * p2 + fee(n, p2) <= 0.6 * money0) res = await place(y2, n);
+        else log('POLYUS no retry', slug, up ? 'Up' : 'Down', 'now', p2);
+      } }
     catch (e) { if (!up && /-> 4\d\d/.test(e.message)) { state.noShort = ctDay(now()); log('POLYUS short refused — Up favorites only for today', slug); } return err(`order ${slug}`, e); }
-    const ex = (r.executions || []).filter(x => x.order); const o = ex.length ? ex[ex.length - 1].order : {};
-    const filled = Number(o.cumQuantity) || (r.executions || []).reduce((s, x) => s + (Number(x.lastShares) || 0), 0);
-    log('POLYUS ORDER', slug, body.side, n, yesPx, '->', JSON.stringify({ id: r.id, filled, avg: num(o.avgPx), state: o.state, pending: r.pending }));
+    const { r, o, filled } = res;
     if (!(filled > 0)) return log('POLYUS not filled', slug, up ? 'Up' : 'Down', px);
     const avgY = num(o.avgPx) || yesPx, fpx = r4(up ? avgY : 1 - avgY), f = fee(filled, fpx);
     const pos = { slug, coin, up, px: fpx, n: filled, fee: f, cost: r2(filled * fpx + f), c: close * 1000, at: now(), id: r.id };
