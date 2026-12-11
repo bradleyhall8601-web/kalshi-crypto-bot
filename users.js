@@ -135,7 +135,7 @@ function create(o) {
     const open = K.pos.reduce((a, p) => a + p.cost, 0), money0 = b.cash + open;
     let count = Math.max(1, Math.floor(money0 / (C.LATE_PER || 15)));
     if (sig.px < 0.95) count = 1; if ((C.LATE_MAXN | 0) > 0) count = Math.min(count, C.LATE_MAXN | 0);
-    const room = Math.min((C.MAX_OPEN_PCT || 0.6) * money0 - open, b.cash - 0.02);
+    const room = Math.min((C.MAX_OPEN_PCT || 0.6) * money0 - open, b.cash - 0.05); // 5¢ spare: live 12/11 3:42 PM Kalshi refused a buy that fit to the cent (insufficient_balance)
     while (count > 0 && count * lim + feeTotal(count, lim) > room) count--;
     if (count < 1) { ulog(u, 'skip', sig.ticker, 'no room', r2(room), 'cash', b.cash); return; }
     const need = count * lim + feeTotal(count, lim) + 0.02;
