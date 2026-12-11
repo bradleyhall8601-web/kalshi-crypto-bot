@@ -16,10 +16,19 @@ const ctDay = ms => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicag
 const ctTime = ms => new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit' }).format(new Date(ms));
 const rec = () => ({ n: 0, w: 0, sum: 0, cost: 0 });
 
+function keyProblem(keyId, secretB64) { // why the keys can't be used — never includes a key value
+  const id = String(keyId || '').trim(), sec = String(secretB64 || '').replace(/\s+/g, '');
+  if (!id && !sec) return 'neither POLY_US_KEY_ID nor POLY_US_SECRET is set';
+  if (!id) return 'POLY_US_KEY_ID is missing or empty';
+  if (!sec) return 'POLY_US_SECRET is missing or empty';
+  const n = Buffer.from(sec.replace(/-/g, '+').replace(/_/g, '/'), 'base64').length;
+  if (n < 32) return `POLY_US_SECRET decodes to ${n} bytes (needs 32+) — it may be cut off; ${sec.length} characters were saved`;
+  return null;
+}
 function signer(keyId, secretB64) {
-  if (!keyId || !secretB64) return null;
-  const seed = Buffer.from(secretB64, 'base64').subarray(0, 32);
-  if (seed.length !== 32) return null;
+  if (keyProblem(keyId, secretB64)) return null;
+  keyId = String(keyId).trim();
+  const seed = Buffer.from(String(secretB64).replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/'), 'base64').subarray(0, 32);
   const key = crypto.createPrivateKey({ key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), seed]), format: 'der', type: 'pkcs8' });
   return (method, path) => { const ts = String(Date.now()); return { 'X-PM-Access-Key': keyId, 'X-PM-Timestamp': ts, 'X-PM-Signature': crypto.sign(null, Buffer.from(ts + method + path), key).toString('base64') }; };
 }
@@ -124,7 +133,7 @@ function create({ req, log = () => {}, say = async () => {}, cfg = () => ({}), m
   }
 
   async function selfCheck() {
-    if (!sign) { log('POLYUS keys not set (POLY_US_KEY_ID / POLY_US_SECRET) — real Polymarket trading off; paper continues'); return null; }
+    if (!sign) { const names = Object.keys(env).filter(k => /poly/i.test(k)); log('POLYUS keys not usable:', keyProblem(env.POLY_US_KEY_ID, env.POLY_US_SECRET), '| env names containing "poly":', names.join(', ') || 'none', '— real Polymarket trading off; paper continues'); return null; }
     try { const c = await balance(); log('POLYUS SELFCHECK balance', c.cur, 'buying power', c.bp); return c; } catch (e) { err('selfcheck', e); return null; }
   }
 
@@ -138,4 +147,4 @@ function create({ req, log = () => {}, say = async () => {}, cfg = () => ({}), m
   return { state, tick, settle, enter, markets, balance, selfCheck, lines, blob, load, live: on, hasKeys: () => !!sign };
 }
 
-module.exports = { create, signer, bookOf, fee };
+module.exports = { create, signer, keyProblem, bookOf, fee };

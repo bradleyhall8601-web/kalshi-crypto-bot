@@ -15,6 +15,8 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
   const h = polyus.signer(env.POLY_US_KEY_ID, env.POLY_US_SECRET)('POST', '/v2/orders');
   ok(h['X-PM-Access-Key'] === 'key-123' && /^\d{13}$/.test(h['X-PM-Timestamp']) && crypto.verify(null, Buffer.from(h['X-PM-Timestamp'] + 'POST/v2/orders'), publicKey, Buffer.from(h['X-PM-Signature'], 'base64')), 'Ed25519 signature over timestamp+method+path verifies with the public key');
   ok(polyus.signer('', '') === null && polyus.create({ req: async () => ({}), env: {} }).hasKeys() === false, 'no keys → no signer, real trading off');
+  ok(polyus.signer(' key-123 \n', env.POLY_US_SECRET.slice(0, 20) + '\n ' + env.POLY_US_SECRET.slice(20) + ' ') !== null, 'stray spaces and line breaks from copy-paste are ignored');
+  ok(/POLY_US_KEY_ID is missing/.test(polyus.keyProblem('', 'abc')) && /decodes to \d+ bytes/.test(polyus.keyProblem('k', 'abcd')) && !polyus.keyProblem('k', env.POLY_US_SECRET), 'says exactly which key part is wrong, without the value');
   ok(Math.abs(polyus.fee(2, 0.97) - 0.0695 * 2 * 0.97 * 0.03) < 1e-4, 'fee = 0.0695 × contracts × p × (1−p) (API traders)');
 
   console.log('\n2. A window at 12½ min');
