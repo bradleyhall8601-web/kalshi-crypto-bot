@@ -51,6 +51,7 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
     throw new Error('unexpected ' + url); };
   const C = { LATE_MIN: 0.9, LATE_MAX: 0.99, LATE_MAXN: 2 };
   const win = w => { for (const m of M) { m.slug = m.slug.replace(/-w\d+$/, '') + '-w' + w; m.endDate = iso(w + 900 + 1800); m.assetPriceTerms = { windowStart: iso(w), windowEnd: iso(w + 900) }; } };
+  { const F = polyus.create({ req, env, cfg: () => C, now: () => T, log: () => {} }); ok(F.state.noShort === '' && F.state.day.k === '', 'fresh start: no day yet'); const o0 = orders.length; await F.tick(); ok(orders.slice(o0).some(o => o.side === 'ASK'), 'fresh start still tries Down favorites (live 12/11 11:27: an empty day was read as "Down refused today")'); orders.length = o0; cash = 35; }
   const U = polyus.create({ req, env, cfg: () => C, now: () => T, say: async t => said.push(t), log: (...a) => logs.push(a.join(' ')) });
   await U.tick();
   const byCoin = Object.fromEntries(U.state.p.map(x => [x.coin, x]));

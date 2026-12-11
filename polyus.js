@@ -68,7 +68,7 @@ function create({ req, log = () => {}, say = async () => {}, cfg = () => ({}), m
     if (B.state && B.state !== 'MARKET_STATE_OPEN') return log('POLYUS skip', slug, B.state);
     const midY = (B.bid && B.ask) ? (B.bid + B.ask) / 2 : (B.ask || B.bid); if (!midY) return log('POLYUS skip', slug, 'empty book');
     const up = midY >= 0.5;
-    if (!up && state.noShort === state.day.k) return log('POLYUS skip', slug, 'Down favorite — selling YES was refused today');
+    if (!up && state.noShort && state.noShort === ctDay(now())) return log('POLYUS skip', slug, 'Down favorite — selling YES was refused today');
     const px = up ? B.ask : r4(1 - B.bid), size = up ? B.askSize : B.bidSize, yesPx = up ? B.ask : B.bid; // px = what one contract of the favorite costs
     if (!(px > 0) || !(yesPx > 0)) return log('POLYUS skip', slug, 'no price');
     if (px < lo) return log('POLYUS skip', slug, px, `leader under ${Math.round(lo * 100)}¢`);
@@ -81,7 +81,7 @@ function create({ req, log = () => {}, say = async () => {}, cfg = () => ({}), m
     const why = blocked(); if (why) return log('POLYUS skip', slug, why);
     const body = { marketSlug: slug, side: up ? 'BID' : 'ASK', price: { value: yesPx.toFixed(3), currency: 'USD' }, quantity: String(n), time_in_force: 'TIME_IN_FORCE_IMMEDIATE_OR_CANCEL' };
     let r; try { r = await auth('POST', '/v2/orders', body); }
-    catch (e) { if (!up && /-> 4\d\d/.test(e.message)) { state.noShort = state.day.k; log('POLYUS short refused — Up favorites only for today', slug); } return err(`order ${slug}`, e); }
+    catch (e) { if (!up && /-> 4\d\d/.test(e.message)) { state.noShort = ctDay(now()); log('POLYUS short refused — Up favorites only for today', slug); } return err(`order ${slug}`, e); }
     const ex = (r.executions || []).filter(x => x.order); const o = ex.length ? ex[ex.length - 1].order : {};
     const filled = Number(o.cumQuantity) || (r.executions || []).reduce((s, x) => s + (Number(x.lastShares) || 0), 0);
     log('POLYUS ORDER', slug, body.side, n, yesPx, '->', JSON.stringify({ id: r.id, filled, avg: num(o.avgPx), state: o.state, pending: r.pending }));
