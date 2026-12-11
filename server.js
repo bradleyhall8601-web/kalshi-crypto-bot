@@ -8,6 +8,7 @@ const news = require('./news');
 const other = require('./other');
 const poly = require('./poly');
 const polyus = require('./polyus');
+const users = require('./users');
 
 const env = process.env;
 const KEY_ID = env.KALSHI_KEY_ID || '';
@@ -394,10 +395,10 @@ async function leaseCheck() { // a newer copy wrote its start time into the pinn
   else saveSettings().catch(() => {}); // an older copy overwrote the owner mark: take it back
 }
 async function pmHandOver() { // v42.9: on hand-over, pass the Polymarket records straight to the new copy (Neon 'extras' is written only every 30 min, so a restart lost recent bets and re-sent old results — live 12/11 1:17 PM)
-  if (!DB.on) return; try { await dbPut('pmhand', { at: Date.now(), from: BOOT.id, polyus: PMU.blob(), poly: PM.blob() }); log('PM HANDOVER saved', `real ${PMU.state.all.n} bets / ${PMU.state.p.length} open, paper ${PM.state.all.n}`); } catch (e) { log('PM HANDOVER save failed', e.message); } }
+  if (!DB.on) return; try { await dbPut('pmhand', { at: Date.now(), from: BOOT.id, polyus: PMU.blob(), poly: PM.blob(), users: USERS.S.ready ? USERS.handBlob() : null }); log('PM HANDOVER saved', `real ${PMU.state.all.n} bets / ${PMU.state.p.length} open, paper ${PM.state.all.n}`); } catch (e) { log('PM HANDOVER save failed', e.message); } }
 async function pmTakeOver() { // the new copy: take the old copy's hand-over if it was written after this copy started
   if (!DB.on) return false; try { const h = await dbGet('pmhand'); if (!h || !(Number(h.at) > BOOT.at) || h.from === BOOT.id) return false;
-    if (h.polyus) PMU.load(h.polyus); if (h.poly) PM.load(h.poly); log('PM HANDOVER loaded', `real ${PMU.state.all.n} bets / ${PMU.state.p.length} open, paper ${PM.state.all.n}`); return true; } catch (e) { log('PM HANDOVER load failed', e.message); return false; } }
+    if (h.polyus) PMU.load(h.polyus); if (h.poly) PM.load(h.poly); if (h.users) await USERS.load(h.users); log('PM HANDOVER loaded', `real ${PMU.state.all.n} bets / ${PMU.state.p.length} open, paper ${PM.state.all.n}`); return true; } catch (e) { log('PM HANDOVER load failed', e.message); return false; } }
 process.on('SIGTERM', () => { S.standby = true; log('SIGTERM', BOOT.id, '— standing down'); setTimeout(() => process.exit(0), 1500); }); // Render's shutdown signal (60 s after the new copy is live)
 const cnt = (o, k = 'count') => { const a = num(o[k + '_fp']); return a === a ? a : (num(o[k]) || 0); };
 const feeTotal = (c, p) => Math.ceil(0.07 * c * p * (1 - p) * 100 - 1e-9) / 100;
@@ -1215,6 +1216,7 @@ async function lateCount(lim, mult, per, sz = lim) { // sz: the leader's price t
 }
 async function lateLive(m, side, px, name = '12th-minute', { mult = 1, per = CFG.LATE_PER, exit = false } = {}) {
   const LV = lateState().live;
+  if (isFast(String(m.ticker).split('-')[0])) USERS.signal({ ticker: m.ticker, ev: m.event_ticker, side, px, c: Date.parse(m.close_time) }); // users' accounts get the same 15-min decision, with their own limits (users.js)
   if (lateLiveSkip(m, px)) return;
   if (CFG.LATE_LIVE !== 1 || LV.stopped || LV.pos.some(o => o.ev === m.event_ticker) || Object.values(lateState().lbids || {}).some(b => b.ev === m.event_ticker)) return;
   const lim = Math.max(px, Math.min(CFG.LATE_MAX, Math.round((px + CFG.LATE_GRACE) * 100) / 100)); // live: a cent of room so a 1¢ tick doesn't miss the fill (live 11/24: 3 of 5 missed)
@@ -1269,7 +1271,8 @@ async function otherLive(m, side, px, name) {
 }
 const sayP = t => CFG.CLEAN === 1 ? (log('TG practice (not sent)', String(t).replace(/\n/g, ' ⏎ ').slice(0, 900)), Promise.resolve()) : say(t); // practice/test news: Telegram only when CLEAN is 0, else the log + the 3-hourly update
 const PM = poly.create({ req, log, say: t => say(t), sayP: t => sayP(t), cfg: () => CFG, money }); // Polymarket paper (Brad 12/11 9:05 AM CT): same rule as real Kalshi money, no keys, no orders
-const PMU = polyus.create({ req, log, say: t => say(t), cfg: () => CFG, money, blocked: () => orderBlock() }); // Polymarket US REAL money (Brad 12/11 10:01 AM CT, $35 funded): same rule; keys only in Render env
+const PMU = polyus.create({ req, log, say: t => say(t), cfg: () => CFG, money, blocked: () => orderBlock() });
+const USERS = users.create({ req, log, tg, say: t => say(t), cfg: () => CFG, money, cents, label, feeTotal, d, cnt, dbGet, dbPut, blocked: () => orderBlock(), secret: env.USERS_KEY || PEM || 'test-only', publicUrl: PUBLIC_URL, polyus, base: BASE, prefix: PREFIX, test: env.BOT_TEST === '1' }); // v43 (Brad 12/11 2:06 PM CT): other people use the bot with their own Telegram + Kalshi/Polymarket accounts; Brad stays the only admin // Polymarket US REAL money (Brad 12/11 10:01 AM CT, $35 funded): same rule; keys only in Render env
 const OT = other.create({ kalshi, req, log, say: t => say(t), sayP: t => sayP(t), feeTotal, money, cents, cfg: () => CFG, save: () => saveSettings().catch(() => {}), realBuy: otherLive, quote: m => withLiveQuote(m) });
 async function flushConds() { // coins paused/cleared in the same scan share one message (one ETH drop paused all 9 coins = 18 messages on 11/25)
   const b = S.condBuf || []; if (!b.length) return; S.condBuf = [];
@@ -2005,7 +2008,8 @@ async function onUpdate(u) {
   if (!OWNER) {
     if (!OWNER_CODE || msg.text.trim().split(/\s+/)[1] !== OWNER_CODE) { log('rejected claim attempt from chat', chat); return tg('sendMessage', { chat_id: chat, text: 'Private bot.' }); }
     OWNER = chat; log(`OWNER_CHAT_ID=${chat}`); await say(`✅ You're connected as the owner. I'll send trade ideas here.\nSend /help for commands.`); await saveSettings(); return; }
-  if (chat !== OWNER) return tg('sendMessage', { chat_id: chat, text: 'Private bot.' });
+  if (chat !== OWNER) return USERS.onMessage(msg); // users: their own status/pause/resume/link only — never owner commands, settings or Claude
+  { const ar = await USERS.admin(t, msg.text); if (ar !== null) return say(ar); } // owner: /adduser /users /pauseuser /resumeuser /removeuser /usersoff /userson
   if (t.startsWith('/pause')) { S.paused = true; await saveSettings(); return say('⏸ Paused.'); }
   if (t.startsWith('/resume')) { S.paused = false; await saveSettings(); return say('▶️ Running.'); }
   if (t.startsWith('/lock')) { S.unlocked = false; S.manualLock = true; await saveSettings(); return say(`🔒 Confirm mode locked. /auto to allow auto-trading at +$${CFG.UNLOCK_PROFIT} again.`); }
@@ -2098,7 +2102,7 @@ async function onUpdate(u) {
   if (t.startsWith('/paper')) return say(paperText());
   if (t.startsWith('/bids')) { const r = Object.values(S.rest || {}); return say(r.length ? `📋 Resting limit bids (${money(restingCost())} reserved):\n` + r.map(o => `• ${label(o.t)} ${o.side.toUpperCase()} ${o.n} @ ${cents(o.q)} · win chance ${Math.round(o.p * 100)}%${o.filled ? ` · ${o.filled} filled` : ''}`).join('\n') : `📋 No resting bids right now. Limit bids: ${CFG.MAKER === 1 ? 'ON' : 'OFF (/set maker 1)'}`); }
   if (t.startsWith('/settings')) return say('⚙️ Current settings\n' + settingsText() + '\n\nChange one: /set trade 3\nCoins: /set coins all  (or btc,eth,sol,…)');
-  if (t.startsWith('/help')) return say('Commands\n/claude <anything> – talk to Claude (or just type)\n/status – money & mode\n/stats – is the bot predicting well?\n/settings – see all settings\n/set <name> <value> – change one live\n/scan – scan right now\n/pause /resume\n/lock – stay in confirm mode\n/auto – allow auto-trading\n/auto15 on|off – auto-trade 15-min markets\n/why – why it is or is not trading 15-min markets now\n/report – today: trades, wins, losses, P&L\n/realstats [days] – real 15-min results by price, coin, time and size\n/allstats – every settled bet since the start, by kind, day and price\n/news – market-moving headlines + pauses\n/research – what the self-test learned\n/coins – which coins & markets are live\n/learn – self-learning results per market\n/bids – resting limit bids\n/paper – practice-trading record\n/poly – Polymarket paper record (same rule as Kalshi)\n/rollback – undo the last code change\n\nSettings you can change:\n' + Object.entries(SETTINGS).map(([n, x]) => `${n} – ${x.desc}`).join('\n') + '\ncoins – btc,eth,sol,xrp,doge,bnb,hype,near,zec (or all)');
+  if (t.startsWith('/help')) return say('Commands\n/claude <anything> – talk to Claude (or just type)\n/status – money & mode\n/stats – is the bot predicting well?\n/settings – see all settings\n/set <name> <value> – change one live\n/scan – scan right now\n/pause /resume\n/lock – stay in confirm mode\n/auto – allow auto-trading\n/auto15 on|off – auto-trade 15-min markets\n/why – why it is or is not trading 15-min markets now\n/report – today: trades, wins, losses, P&L\n/realstats [days] – real 15-min results by price, coin, time and size\n/allstats – every settled bet since the start, by kind, day and price\n/news – market-moving headlines + pauses\n/research – what the self-test learned\n/coins – which coins & markets are live\n/learn – self-learning results per market\n/bids – resting limit bids\n/paper – practice-trading record\n/poly – Polymarket paper record (same rule as Kalshi)\n/users – people using the bot (/adduser <id> [name], /pauseuser, /resumeuser, /removeuser <id>, /usersoff, /userson)\n/rollback – undo the last code change\n\nSettings you can change:\n' + Object.entries(SETTINGS).map(([n, x]) => `${n} – ${x.desc}`).join('\n') + '\ncoins – btc,eth,sol,xrp,doge,bnb,hype,near,zec (or all)');
   if (t.startsWith('/set')) { if (!S.settingsReady) return say('⏳ My saved settings haven\'t loaded yet — send that again in a minute so it isn\'t lost.'); const [, name, raw] = t.split(/\s+/); return say(await applySetting(name, raw)); }
   if (t.startsWith('/rollback')) return rollback();
   if (t.startsWith('/claude') || !t.startsWith('/')) {
@@ -2127,16 +2131,18 @@ http.createServer((rq, rs) => {
       }); });
     return;
   }
+  if (/^\/join\//.test(rq.url || '')) { USERS.web(rq, rs).catch(e => { log('USERS web failed', e.message); try { rs.writeHead(500); rs.end('error'); } catch (e2) { /* already answered */ } }); return; } // users' private signup links
   rs.setHeader('Content-Type', 'text/plain'); rs.end('ok'); // reveal nothing publicly
 }).listen(env.PORT || 10000, async () => {
   log('listening', env.PORT || 10000);
   if (TG_TOKEN && PUBLIC_URL) { const r = await tg('setWebhook', { url: PUBLIC_URL + HOOK, secret_token: HOOK_SECRET, allowed_updates: ['message', 'callback_query'], drop_pending_updates: true }); log('webhook', JSON.stringify(r)); }
-  if (TG_TOKEN) await tg('setMyCommands', { commands: [
+  if (TG_TOKEN) await tg('setMyCommands', { commands: USERS.userCommands }); // everyone else sees only the user commands
+  if (TG_TOKEN && OWNER) await tg('setMyCommands', { scope: { type: 'chat', chat_id: OWNER }, commands: [
     { command: 'claude', description: 'Talk to Claude / ask for changes' }, { command: 'status', description: 'Money, profit & mode' },
     { command: 'stats', description: 'Prediction scorecard' }, { command: 'settings', description: 'See all settings' }, { command: 'set', description: 'Change a setting: /set trade 3' },
     { command: 'scan', description: 'Scan for trades now' }, { command: 'pause', description: 'Stop trading' }, { command: 'resume', description: 'Start again' },
     { command: 'lock', description: 'Stay in confirm mode' }, { command: 'auto', description: 'Allow auto-trading' }, { command: 'auto15', description: 'Auto 15-min trading on/off' }, { command: 'report', description: 'Today: trades, wins, losses, P&L' }, { command: 'news', description: 'Market-moving news + pauses' }, { command: 'research', description: 'What the self-test learned' }, { command: 'coins', description: 'Which coins/markets are live' }, { command: 'learn', description: 'Self-learning results per market' }, { command: 'bids', description: 'Resting limit bids' }, { command: 'paper', description: 'Practice-trading record' }, { command: 'why', description: 'Why it is/isn\'t trading 15-min now' }, { command: 'rollback', description: 'Undo last code change' },
-    { command: 'help', description: 'All commands' }] });
+    { command: 'users', description: 'Users: list, add, pause, remove' }, { command: 'help', description: 'All commands' }] });
   await loadSettings(); if (S.settingsReady) await Promise.race([dbLoad().catch(() => {}), new Promise(r => setTimeout(r, 12000))]); schedule();
   if (S.settingsReady) saveSettings().catch(() => {}); // mark this copy as the active one
   if (env.BOT_TEST !== '1') setInterval(() => leaseCheck().catch(() => {}), 15e3);
@@ -2341,7 +2347,7 @@ if (env.BOT_TEST !== '1') {
   setTimeout(runResearch, 3 * 60e3); setInterval(runResearch, 6 * 3600e3);
   setTimeout(pollNews, 20e3); setInterval(pollNews, 2 * 60e3);
   setTimeout(() => PMU.selfCheck().catch(() => {}), 25e3);
-  let pmBusy = false, pmReady = false; const pmTry = async () => { if (pmReady) return; if (await pmTakeOver() || Date.now() - BOOT.at > 45e3) pmReady = true; }; setInterval(async () => { if (pmBusy || S.standby || !S.settingsReady) return; if (!pmReady) { pmBusy = true; try { await pmTry(); } finally { pmBusy = false; } if (!pmReady) return; } pmBusy = true; try { await PMU.tick(); } catch (e) { log('POLYUS failed', e.message); } try { await PM.tick(); } catch (e) { log('POLY failed', e.message); } finally { pmBusy = false; } }, 10e3); // Polymarket paper: buys at 12½ min, settles from Polymarket's resolution
+  let pmBusy = false, pmReady = false; const pmTry = async () => { if (pmReady) return; if (await pmTakeOver() || Date.now() - BOOT.at > 45e3) { pmReady = true; await USERS.load(); } }; setInterval(async () => { if (pmBusy || S.standby || !S.settingsReady) return; if (!pmReady) { pmBusy = true; try { await pmTry(); } finally { pmBusy = false; } if (!pmReady) return; } pmBusy = true; try { await PMU.tick(); } catch (e) { log('POLYUS failed', e.message); } try { await PM.tick(); } catch (e) { log('POLY failed', e.message); } try { await USERS.tick(); await USERS.idle(); await USERS.flush(); } catch (e) { log('USERS failed', e.message); } finally { pmBusy = false; } }, 10e3); // Polymarket paper: buys at 12½ min, settles from Polymarket's resolution
   let noteBusy = false, noteLast = ''; setInterval(async () => { if (noteBusy || S.standby || !S.settingsReady || !DB.on) return; noteBusy = true; // v42.8: Claude's 2-hour check reports reach Telegram through Neon (no keys leave Render)
     try { const n = await dbGet('claude_note'); if (n && n.id && n.text && n.id !== noteLast) { noteLast = n.id; await dbq("delete from bot_state where k = 'claude_note'"); await say('🤖 COO CHECK (Claude)\n' + String(n.text).slice(0, 3500)); } }
     catch (e) { log('NOTE failed', e.message); } finally { noteBusy = false; } }, 60e3);

@@ -1,0 +1,129 @@
+// Users (Brad 12/11 2:06 PM CT): others use the bot with their own Telegram + Kalshi/Polymarket accounts; Brad stays the only admin.
+// Fake exchanges, fake Telegram, fake database; no network. Run: node test/users.js
+'use strict';
+const crypto = require('crypto');
+const { EventEmitter } = require('events');
+const users = require('../users');
+const polyus = require('../polyus');
+let pass = 0, fail = 0;
+const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else { fail++; console.log('  ❌', n, x); } };
+
+(async () => {
+  const kp = crypto.generateKeyPairSync('ed25519'), PEM = kp.privateKey.export({ format: 'pem', type: 'pkcs8' });
+  const pk = crypto.generateKeyPairSync('ed25519'), seed = pk.privateKey.export({ format: 'der', type: 'pkcs8' }).subarray(16);
+  const PSEC = Buffer.concat([seed, pk.publicKey.export({ format: 'der', type: 'spki' }).subarray(12)]).toString('base64');
+  let T = Date.parse('2026-12-11T20:00:00Z');
+  const X = { cash: 2000, orders: [], result: {}, fill: true, refuse: false }; // cash in cents
+  const req = async (url, o = {}) => {
+    const h = o.headers || {}, m = o.method || 'GET';
+    if (url.startsWith('https://k.test')) {
+      const path = url.slice('https://k.test/trade-api/v2'.length);
+      if (h['KALSHI-ACCESS-KEY'] !== 'good-key') throw new Error(`${m} ${url} -> 401: unauthorized`);
+      const ts = h['KALSHI-ACCESS-TIMESTAMP'], ok2 = crypto.verify(null, Buffer.from(ts + m + '/trade-api/v2' + path.split('?')[0]), kp.publicKey, Buffer.from(h['KALSHI-ACCESS-SIGNATURE'], 'base64'));
+      if (!ok2) throw new Error(`${m} ${url} -> 401: bad signature`);
+      if (path === '/portfolio/balance') return { balance: X.cash, balance_breakdown: [{ exchange_index: 0, balance: X.cash }] };
+      if (path.startsWith('/markets/')) { const tk = path.split('/')[2]; return { market: { ticker: tk, exchange_index: 0, result: X.result[tk] || '' } }; }
+      if (path === '/portfolio/events/orders' && m === 'POST') { if (X.refuse) throw new Error('POST -> 400: refused'); X.orders.push(o.body); if (!X.fill) return { fill_count: '0.00' }; X.cash -= Math.round(Number(o.body.count) * (o.body.side === 'bid' ? Number(o.body.price) : 1 - Number(o.body.price)) * 100 + 1); return { fill_count: o.body.count, average_fill_price: o.body.price, average_fee_paid: '0.0050' }; }
+      throw new Error('unexpected ' + path);
+    }
+    if (url.startsWith('https://api.polymarket.us/v1/account/balances')) { if (h['X-PM-Access-Key'] !== 'poly-key') throw new Error('GET -> 401: Invalid API key'); return { balances: [{ currentBalance: 31.5, buyingPower: 31.5 }] }; }
+    if (url.startsWith('https://gateway.polymarket.us')) return { markets: [] };
+    throw new Error('unexpected url ' + url);
+  };
+  const sent = [], owner = [], DB = new Map();
+  const tg = async (method, p) => { if (method === 'sendMessage') { if (p.chat_id === '9991234') return { ok: false, error: '403 blocked' }; sent.push(p); } return { ok: true }; };
+  let BLOCK = null;
+  const CFG = { LATE_MIN: 0.9, LATE_MAX: 0.99, LATE_GRACE: 0.01, LATE_PER: 15, LATE_MAXN: 2, MAX_OPEN_PCT: 0.6, POLY_LIVE: 1 };
+  const money = x => (x < 0 ? '−$' : '$') + Math.abs(x).toFixed(2), cents = x => (Math.round(x * 1000) / 10) + '¢';
+  const d = (o, k) => { const v = Number(o[k]); return Number.isInteger(v) ? v / 100 : v; };
+  const cnt = (o, k = 'count') => Number(o[k]) || 0;
+  const mk = () => users.create({ req, tg, say: async t => { owner.push(t); }, cfg: () => CFG, money, cents, feeTotal: (c, p) => Math.ceil(0.07 * c * p * (1 - p) * 100 - 1e-9) / 100, d, cnt,
+    dbGet: async k => DB.has(k) ? JSON.parse(DB.get(k)) : null, dbPut: async (k, v) => { DB.set(k, JSON.stringify(v)); }, blocked: () => BLOCK, secret: PEM, publicUrl: 'https://bot.test', polyus, base: 'https://k.test', now: () => T, test: true });
+  let US = mk(); await US.load();
+  const msg = (id, text, from = { first_name: 'Ann', username: 'ann' }) => ({ chat: { id: Number(id), type: 'private' }, from, text });
+  const last = id => [...sent].reverse().find(x => String(x.chat_id) === String(id));
+  const web = async (url, method = 'GET', form = null) => { const rq = new EventEmitter(); rq.url = url; rq.method = method; rq.destroy = () => {}; const out = {}; const rs = { writeHead: (c, h) => { out.code = c; out.h = h; }, end: b => { out.body = String(b || ''); } };
+    const p = US.web(rq, rs); if (form) { setImmediate(() => { rq.emit('data', new URLSearchParams(form).toString()); rq.emit('end'); }); } else setImmediate(() => rq.emit('end')); out.handled = await p; return out; };
+
+  console.log('\n1. Strangers and access requests');
+  await US.onMessage(msg('5551234', '/start'));
+  ok(/private bot/i.test(last('5551234').text) && /Access request: Ann @ann \(id 5551234\)/.test(owner[owner.length - 1]) && /\/adduser 5551234 Ann/.test(owner[owner.length - 1]), 'a stranger is told it is private; the owner gets an access request with the /adduser command');
+  const n0 = owner.length; await US.onMessage(msg('5551234', '/set latemin 0.5')); ok(owner.length === n0, 'repeat requests do not spam the owner');
+  ok(US.U['5551234'] === undefined, 'a stranger never becomes a user by themselves');
+  await US.onMessage({ chat: { id: -100, type: 'group' }, text: '/status' }); ok(!sent.some(x => String(x.chat_id) === '-100'), 'group chats are ignored');
+
+  console.log('\n2. Owner adds a user → private one-time link');
+  ok(US.admin('/set latemin 0.5', '/set latemin 0.5') instanceof Promise && (await US.admin('/set latemin 0.5', '/set latemin 0.5')) === null, 'non-user owner commands pass through untouched');
+  const r1 = await US.admin('/adduser 5551234 ann', '/adduser 5551234 Ann');
+  ok(/added — signup link sent/.test(r1) && US.U['5551234'].status === 'pending', 'owner /adduser creates a pending user and messages them');
+  const link = (last('5551234').text.match(/https:\/\/bot\.test\/join\/([A-Za-z0-9_-]+)/) || [])[1];
+  ok(!!link && /never paste keys into Telegram/i.test(last('5551234').text), 'the user gets a private link and a warning never to paste keys in Telegram');
+  ok(/must open the bot and press Start/.test(await US.admin('/adduser 9991234 Bob', '/adduser 9991234 Bob')), 'a person who never opened the bot: owner is told to have them press Start');
+  ok(/Use: \/adduser/.test(await US.admin('/adduser abc', '/adduser abc')), 'a bad id is refused');
+
+  console.log('\n3. The signup page');
+  const g = await web('/join/' + link); ok(g.code === 200 && /Kalshi private key/.test(g.body) && /not proven profitable/.test(g.body) && g.h['Cache-Control'] === 'no-store' && /default-src 'none'/.test(g.h['Content-Security-Policy']), 'GET shows the form, the real-money warning, no caching, strict content policy');
+  ok((await web('/join/' + 'x'.repeat(32))).code === 404, 'an unknown link is refused');
+  ok((await web('/other')).handled === false, 'other paths are not handled by the signup page');
+  const bad = await web('/join/' + link, 'POST', { kid: 'wrong-key', pem: PEM });
+  ok(bad.code === 400 && /did not accept/.test(bad.body) && US.U['5551234'].status === 'pending', 'a wrong Kalshi key is refused and nothing is linked');
+  ok((await web('/join/' + link, 'POST', { kid: 'good-key', pem: 'not a key' })).code === 400, 'an unreadable private key is refused');
+  ok((await web('/join/' + link, 'POST', { pid: 'poly-key' })).code === 400, 'half a Polymarket key is refused');
+  const good = await web('/join/' + link, 'POST', { kid: 'good-key', pem: PEM.replace(/\n/g, ' '), pid: 'poly-key', psec: PSEC });
+  ok(good.code === 200 && /Linked/.test(good.body) && US.U['5551234'].status === 'active' && US.U['5551234'].has.k && US.U['5551234'].has.p, 'good keys (pasted on one line) → checked with both exchanges → active');
+  ok(!good.body.includes('good-key') && !good.body.includes('poly-key'), 'the page never echoes a key back');
+  ok(/Linked: Kalshi \(cash \$20\.00\), Polymarket \(cash \$31\.50\)/.test(last('5551234').text) && /Ann linked Kalshi \+ Polymarket/.test(owner[owner.length - 1]), 'user and owner are told what was linked');
+  ok((await web('/join/' + link)).code === 404, 'the link works only once');
+  const stored = DB.get('users'); ok(stored && !stored.includes('good-key') && !stored.includes('BEGIN') && !stored.includes(PSEC) && !stored.includes('poly-key'), 'the database never holds a key in plain text');
+  ok(JSON.stringify(US.dec(US.U['5551234'].enc)).includes('good-key'), 'keys decrypt only with the secret from Render env');
+  { const other = users.create({ req, tg, dbGet: async () => null, dbPut: async () => {}, secret: 'a different secret', polyus, base: 'https://k.test', money, test: true }); let threw = false; try { other.dec(US.U['5551234'].enc); } catch (e) { threw = true; } ok(threw, 'a different secret cannot read them'); }
+
+  console.log('\n4. Same 15-min signal, the user\'s own account and limits');
+  const close = T + 150e3;
+  await US.signal({ ticker: 'KXBTC15M-A', ev: 'KXBTC15M-A', side: 'yes', px: 0.96, c: close }); await US.idle();
+  ok(X.orders.length === 1 && X.orders[0].count === '1.00' && X.orders[0].price === '0.9700' && X.orders[0].time_in_force === 'immediate_or_cancel' && /^kusr-/.test(X.orders[0].client_order_id), '$20 account, 96¢ favorite → 1 contract (1 per $15), limit 97¢, immediate-or-cancel');
+  X.cash = 5000; await US.signal({ ticker: 'KXETH15M-A', ev: 'KXETH15M-A', side: 'no', px: 0.97, c: close }); await US.idle();
+  ok(X.orders.length === 2 && X.orders[1].count === '2.00' && X.orders[1].side === 'ask' && X.orders[1].price === '0.0200', '$50 account, 97¢ NO favorite → 2 contracts (cap 2), sold YES at 2¢ = NO at 98¢');
+  await US.signal({ ticker: 'KXSOL15M-A', ev: 'KXSOL15M-A', side: 'yes', px: 0.92, c: close }); await US.idle();
+  ok(X.orders.length === 3 && X.orders[2].count === '1.00', 'under 95¢ → 1 contract');
+  await US.signal({ ticker: 'KXXRP15M-A', ev: 'KXXRP15M-A', side: 'yes', px: 0.85, c: close }); await US.idle();
+  ok(X.orders.length === 3, 'under the 90¢ floor → no order');
+  await US.signal({ ticker: 'KXSOL15M-A', ev: 'KXSOL15M-A', side: 'yes', px: 0.93, c: close }); await US.idle();
+  ok(X.orders.length === 3, 'never buys the same market twice');
+  T += 10e3; await US.flush(); ok(/BOUGHT/.test(last('5551234').text) && (last('5551234').text.match(/\n/g) || []).length === 3, 'one buy message per window listing all buys');
+  ok(!sent.some(x => String(x.chat_id) !== '5551234' && /BOUGHT/.test(x.text)), 'buys go only to that user');
+
+  console.log('\n5. Results and the day stop');
+  X.result = { 'KXBTC15M-A': 'yes', 'KXETH15M-A': 'yes', 'KXSOL15M-A': 'yes' }; T = close + 120e3; await US.tick();
+  const res = last('5551234').text; ok(/RESULTS/.test(res) && /✅.*\n❌.*\n✅|✅[\s\S]*❌[\s\S]*✅/.test(res) && US.U['5551234'].K.all.n === 3 && US.U['5551234'].K.all.w === 2, 'results: BTC YES won, ETH NO lost, SOL YES won → 2W·1L recorded');
+  US.U['5551234'].K.day.start = 3; US.U['5551234'].K.day.sum = 0; US.U['5551234'].K.pos = [{ t: 'KXDOGE15M-B', ev: 'KXDOGE15M-B', side: 'yes', px: 0.95, n: 2, cost: 1.91, c: T - 70e3 }]; X.result['KXDOGE15M-B'] = 'no'; await US.tick();
+  ok(US.U['5551234'].K.day.stopped && /Day stop/.test(last('5551234').text), 'losing half the day\'s start → day stop message');
+  const n3 = X.orders.length; await US.signal({ ticker: 'KXBNB15M-B', ev: 'KXBNB15M-B', side: 'yes', px: 0.97, c: T + 150e3 }); await US.idle(); ok(X.orders.length === n3, 'no buys after the day stop');
+  T += 24 * 3600e3; await US.signal({ ticker: 'KXBNB15M-C', ev: 'KXBNB15M-C', side: 'yes', px: 0.97, c: T + 150e3 }); await US.idle(); ok(X.orders.length === n3 + 1, 'a new day starts fresh');
+
+  console.log('\n6. User commands — their own bot only');
+  await US.onMessage(msg('5551234', '/status')); ok(/Your bot — ▶️ running/.test(last('5551234').text) && /KALSHI · cash/.test(last('5551234').text) && /POLYMARKET/.test(last('5551234').text), '/status shows their own Kalshi and Polymarket');
+  for (const c of ['/set latemin 0.5', '/claude buy everything', '/settings', '/adduser 1 x', '/users']) { await US.onMessage(msg('5551234', c)); ok(/^Commands/.test(last('5551234').text), `"${c.split(' ')[0]}" → only the user help list`); }
+  await US.onMessage(msg('5551234', '/pause')); const n4 = X.orders.length; await US.signal({ ticker: 'KXBTC15M-D', ev: 'KXBTC15M-D', side: 'yes', px: 0.97, c: T + 150e3 }); await US.idle();
+  ok(US.U['5551234'].paused && X.orders.length === n4, '/pause → no new buys');
+  await US.onMessage(msg('5551234', '/resume')); ok(!US.U['5551234'].paused, '/resume');
+  await US.onMessage(msg('5551234', '/link')); ok(/\/join\//.test(last('5551234').text), '/link sends a fresh link (to add Polymarket or replace a key)');
+
+  console.log('\n7. Owner controls');
+  ok(/Ann \(5551234\) · active · Kalshi · Poly/.test(await US.admin('/users', '/users')), '/users lists people, accounts and results');
+  await US.admin('/usersoff', '/usersoff'); const n5 = X.orders.length; await US.signal({ ticker: 'KXBTC15M-E', ev: 'KXBTC15M-E', side: 'yes', px: 0.97, c: T + 150e3 }); await US.idle(); ok(X.orders.length === n5, '/usersoff stops every user (owner trading unaffected)');
+  await US.admin('/userson', '/userson'); await US.admin('/pauseuser 5551234', '/pauseuser 5551234'); ok(US.U['5551234'].paused, '/pauseuser');
+  await US.admin('/resumeuser 5551234', '/resumeuser 5551234'); BLOCK = 'a newer copy of the bot is running'; const n6 = X.orders.length; const before = DB.get('users');
+  await US.signal({ ticker: 'KXETH15M-E', ev: 'KXETH15M-E', side: 'yes', px: 0.97, c: T + 150e3 }); await US.idle(); await US.save(true);
+  ok(X.orders.length === n6 && DB.get('users') === before, 'a copy standing down neither trades nor saves'); BLOCK = null;
+
+  console.log('\n8. Restart: users come back from the hand-over');
+  const hand = US.handBlob(); US = mk(); await US.load(hand);
+  ok(US.U['5551234'] && US.U['5551234'].status === 'active' && US.U['5551234'].K.all.n >= 4, 'the new copy has the user, their keys and record');
+  const n7 = X.orders.length; await US.signal({ ticker: 'KXSOL15M-F', ev: 'KXSOL15M-F', side: 'yes', px: 0.97, c: T + 150e3 }); await US.idle(); ok(X.orders.length === n7 + 1, 'and trades for them right away');
+  ok(/removed; their keys were deleted/.test(await US.admin('/removeuser 5551234', '/removeuser 5551234')) && !US.U['5551234'].enc && !DB.get('users').includes('"enc"'), '/removeuser deletes their keys');
+  const n8 = X.orders.length; await US.signal({ ticker: 'KXBTC15M-G', ev: 'KXBTC15M-G', side: 'yes', px: 0.97, c: T + 150e3 }); await US.idle(); ok(X.orders.length === n8, 'a removed user is never traded for');
+  await US.onMessage(msg('5551234', '/status')); ok(/private bot/i.test(last('5551234').text), 'a removed user is a stranger again');
+
+  console.log(`\nRESULT: ${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
+})().catch(e => { console.log('CRASH', e.stack); process.exit(1); });

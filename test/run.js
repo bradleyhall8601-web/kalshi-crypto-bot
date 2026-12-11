@@ -42,8 +42,8 @@ const btn = (a, i = 0) => a.reply_markup.inline_keyboard[0][i].callback_data;
   ok(r.status === 403, 'webhook without secret rejected (403)');
   r = await post({}, {}, '/');
   ok(r.status === 200 && (await r.text()) === 'ok', 'public page reveals nothing');
-  await post({ message: { chat: { id: 999 }, text: '/status' } }); await wait(200);
-  ok(W.tg.some(x => x.method === 'sendMessage' && String(x.body.chat_id) === '999' && x.body.text === 'Private bot.'), 'stranger gets "Private bot."');
+  await post({ message: { chat: { id: 999, type: 'private' }, from: { first_name: 'Zed' }, text: '/status' } }); await wait(200);
+  ok(W.tg.some(x => x.method === 'sendMessage' && String(x.body.chat_id) === '999' && /private bot/i.test(x.body.text)), 'stranger gets "private bot" (v43: and the owner gets an access request, see test/users.js)');
   await post({ callback_query: { id: 'z', data: 'b|X|y|500|1', message: { chat: { id: 999 }, message_id: 1, date: 0 } } }); await wait(200);
   ok(W.orders.length === 0, 'stranger cannot press Buy');
 

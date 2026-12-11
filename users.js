@@ -1,0 +1,267 @@
+// Users (Brad 12/11 2:06 PM CT): other people use the bot as their own — each tied to their own Telegram chat and their own Kalshi
+// (and, if they have one, Polymarket US) account. Brad is the only owner/admin. Users get no AI and no settings: they can only see
+// their own results and pause/resume. Their keys come in through a one-time private web link (never through Telegram or chat),
+// are checked against the exchange, and are stored encrypted (AES-256-GCM, key derived from a secret that lives only in Render env).
+// Trading: the same signal as the owner's real 15-min money (12½ min, favorite in the latemin–latemax band, 2 contracts at 95¢+,
+// else 1), placed in each user's own account with their own limits: open bets ≤ 60% of their money, day stop at 50% of the day's start.
+'use strict';
+const crypto = require('crypto');
+
+const rec = () => ({ n: 0, w: 0, sum: 0, cost: 0 });
+const r2 = x => Math.round(x * 100) / 100;
+const ctDay = ms => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago' }).format(new Date(ms));
+const ctTime = ms => new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit' }).format(new Date(ms));
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const sha = s => crypto.createHash('sha256').update(String(s)).digest('hex');
+const MAX_USERS = 25;
+
+function cleanPem(raw) { // accept the key pasted any way (spaces, \n, one line)
+  raw = String(raw || '').replace(/\\n/g, '\n').trim();
+  const m = raw.match(/-----BEGIN ([A-Z ]*PRIVATE KEY)-----([\s\S]*?)-----END \1-----/);
+  if (!m) return raw; const body = m[2].replace(/\s+/g, '');
+  return `-----BEGIN ${m[1]}-----\n${(body.match(/.{1,64}/g) || []).join('\n')}\n-----END ${m[1]}-----\n`;
+}
+
+function create(o) {
+  const { req, log = () => {}, tg, say = async () => {}, cfg = () => ({}), money, cents, label = t => t, feeTotal, d, cnt,
+    dbGet, dbPut, blocked = () => null, secret, publicUrl = '', polyus, base, prefix = '/trade-api/v2', now = () => Date.now(), test = false } = o;
+  const KEY = crypto.hkdfSync('sha256', Buffer.from(String(secret || '')), Buffer.from('kbot-users-v1'), Buffer.from('creds'), 32);
+  const U = {}; // chat id → user
+  const live = {}; // chat id → { k: Kalshi client, pm: Polymarket instance } (decrypted only in memory)
+  const S = { ready: false, off: false, dirty: false, savedAt: 0, asked: {} };
+  const pause = ms => test || ms <= 0 ? Promise.resolve() : new Promise(r => setTimeout(r, ms));
+  const ulog = (u, ...a) => log(`USER ${u.id}`, ...a);
+  const send = (id, text) => tg('sendMessage', { chat_id: id, text: String(text).slice(0, 4000) }).catch(() => ({ ok: false }));
+  const sgn = v => `${v >= 0 ? '+' : '−'}${money(Math.abs(v))}`;
+
+  // ---------- encryption ----------
+  function enc(obj) { const iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', KEY, iv); const ct = Buffer.concat([c.update(JSON.stringify(obj)), c.final()]); return { iv: iv.toString('base64'), tag: c.getAuthTag().toString('base64'), ct: ct.toString('base64') }; }
+  function dec(e) { const c = crypto.createDecipheriv('aes-256-gcm', KEY, Buffer.from(e.iv, 'base64')); c.setAuthTag(Buffer.from(e.tag, 'base64')); return JSON.parse(Buffer.concat([c.update(Buffer.from(e.ct, 'base64')), c.final()]).toString()); }
+
+  // ---------- Kalshi client per user ----------
+  function kclient(keyId, pem) {
+    const key = crypto.createPrivateKey(cleanPem(pem)); keyId = String(keyId || '').trim();
+    const once = (method, path, body) => { const ts = String(Date.now()), msg = Buffer.from(ts + method + prefix + path.split('?')[0]);
+      const sig = (key.asymmetricKeyType === 'ed25519' ? crypto.sign(null, msg, key) : crypto.sign('sha256', msg, { key, padding: crypto.constants.RSA_PKCS1_PSS_PADDING, saltLength: crypto.constants.RSA_PSS_SALTLEN_DIGEST })).toString('base64');
+      return req(base + prefix + path, { method, body, headers: { 'KALSHI-ACCESS-KEY': keyId, 'KALSHI-ACCESS-TIMESTAMP': ts, 'KALSHI-ACCESS-SIGNATURE': sig } }); };
+    const call = async (method, path, body, tries = 0) => { try { return await once(method, path, body); } catch (e) { if (/-> 429/.test(e.message) && tries < 3 && method === 'GET') { await pause(800 * (tries + 1)); return call(method, path, body, tries + 1); } throw e; } };
+    return { call };
+  }
+  const hide = e => String(e && e.message || e).replace(/KALSHI-ACCESS-[A-Z-]+[^,}]*/g, '').replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f-]{4,}/gi, '[key id]').slice(0, 200);
+  async function kBalance(K) { const b = await K.call('GET', '/portfolio/balance'); const shards = {}; for (const x of b.balance_breakdown || []) shards[x.exchange_index] = Number(x.balance) || 0; return { cash: d(b, 'balance'), shards }; }
+
+  function pmFor(u, creds) {
+    return polyus.create({ req, log: (...a) => ulog(u, ...a), say: t => send(u.id, t), cfg, money, env: { POLY_US_KEY_ID: creds.pid, POLY_US_SECRET: creds.psec, BOT_TEST: test ? '1' : '' }, now, blocked: () => blocked() || (S.off ? 'users are switched off' : u.paused ? 'paused' : u.status !== 'active' ? 'not active' : null) });
+  }
+  function unlock(u) { // decrypt this user's keys into memory
+    delete live[u.id]; if (!u.enc) return null;
+    let c; try { c = dec(u.enc); } catch (e) { ulog(u, 'keys could not be decrypted — user must relink'); u.relink = 1; return null; }
+    const L = live[u.id] = {};
+    if (c.kid && c.pem) { try { L.k = kclient(c.kid, c.pem); } catch (e) { ulog(u, 'Kalshi key unusable'); } }
+    if (c.pid && c.psec) { L.pm = pmFor(u, c); if (u.P) L.pm.load(u.P); }
+    return L;
+  }
+
+  // ---------- store ----------
+  const blob = () => Object.fromEntries(Object.entries(U).map(([id, u]) => [id, { ...u, P: live[id] && live[id].pm ? live[id].pm.blob() : u.P }]));
+  async function save(force = false) { if (!S.ready || (!S.dirty && !force) || blocked()) return; /* a copy standing down never overwrites the newer copy's users */ S.dirty = false; S.savedAt = now(); try { await dbPut('users', { at: now(), off: S.off, u: blob() }); } catch (e) { S.dirty = true; log('USERS save failed', e.message); } }
+  function loadFrom(x) { if (x && x.u) { for (const [id, u] of Object.entries(x.u)) { U[id] = u; if (u.status === 'active') unlock(u); } S.off = !!x.off; } S.ready = true; }
+  async function load(hand) { if (S.ready) return; try { const x = hand || await dbGet('users'); loadFrom(x); log('USERS loaded', Object.keys(U).length, 'users,', Object.values(U).filter(u => u.status === 'active').length, 'active'); } catch (e) { log('USERS load failed', e.message, '— retry in 1 min'); setTimeout(load, test ? 200 : 60e3); } }
+  const dirty = () => { S.dirty = true; };
+
+  // ---------- signup link ----------
+  function newLink(u) { const tok = crypto.randomBytes(24).toString('base64url'); u.tok = { h: sha(tok), exp: now() + 30 * 60e3, tries: 0 }; dirty(); return `${publicUrl}/join/${tok}`; }
+  const byTok = tok => Object.values(U).find(u => u.tok && u.tok.h === sha(tok) && u.tok.exp > now() && u.status !== 'removed');
+  const page = (title, body) => `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${esc(title)}</title><style>body{font:16px/1.5 system-ui,sans-serif;max-width:560px;margin:24px auto;padding:0 16px;color:#222}label{display:block;margin:14px 0 4px;font-weight:600}input,textarea{width:100%;box-sizing:border-box;padding:8px;font:14px monospace;border:1px solid #bbb;border-radius:6px}textarea{height:140px}button{margin-top:18px;padding:12px 18px;font-size:16px;border:0;border-radius:6px;background:#1a5;color:#fff;width:100%}.n{background:#fff6e0;border:1px solid #e8c873;padding:10px 12px;border-radius:6px;font-size:14px}h2{font-size:17px;margin-top:26px}</style></head><body><h1 style="font-size:22px">${esc(title)}</h1>${body}</body></html>`;
+  function form(u) {
+    return page('Link your accounts', `<p>Hi ${esc(u.name || '')}. Paste your own API keys below. They go straight to the bot, encrypted — not through Telegram. This link works once and expires in 30 minutes.</p>
+<div class="n"><b>Real money.</b> The bot places real bets in <i>your</i> account: at 12½ minutes into each 15-minute crypto market it buys the favorite if it's priced 90–99¢ (2 contracts at 95¢+, else 1), keeps open bets under 60% of your money, and stops for the day after losing half the day's starting money. Most bets win a few cents; a loss costs about a dollar. The strategy is <b>not proven profitable</b> — you can lose money. Not financial advice. You can pause in Telegram any time, or delete the key in your exchange account to cut access instantly.</div>
+<form method="post" autocomplete="off">
+<h2>Kalshi</h2><p style="font-size:14px">Kalshi → Account &amp; security → API keys → Create key. Copy the Key ID and the private key (the whole block, including the BEGIN/END lines).</p>
+<label>Kalshi Key ID</label><input name="kid" spellcheck="false">
+<label>Kalshi private key</label><textarea name="pem" spellcheck="false"></textarea>
+<h2>Polymarket US (optional)</h2><p style="font-size:14px">polymarket.us → Developer → create a key. Leave blank if you don't have an account.</p>
+<label>Polymarket Key ID</label><input name="pid" spellcheck="false">
+<label>Polymarket secret key</label><input name="psec" spellcheck="false" type="password">
+<button type="submit">Check and link</button></form>`);
+  }
+  async function web(rq, rs) { // GET/POST /join/<token> — returns true when handled
+    const m = String(rq.url || '').match(/^\/join\/([A-Za-z0-9_-]{20,64})$/); if (!m) return false;
+    const hdr = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'" };
+    const out = (code, html) => { rs.writeHead(code, hdr); rs.end(html); };
+    const u = S.ready && byTok(m[1]);
+    if (!u) { out(404, page('Link expired', '<p>This link is no longer valid. Send /link to the bot in Telegram for a new one.</p>')); return true; }
+    if (rq.method === 'GET') { out(200, form(u)); return true; }
+    if (rq.method !== 'POST') { out(405, page('Not allowed', '')); return true; }
+    const body = await new Promise(res => { let b = ''; rq.on('data', c => { b += c; if (b.length > 20000) rq.destroy(); }); rq.on('end', () => res(b)); rq.on('error', () => res('')); });
+    const f = Object.fromEntries(new URLSearchParams(body)), kid = String(f.kid || '').trim(), pem = String(f.pem || '').trim(), pid = String(f.pid || '').replace(/\s+/g, ''), psec = String(f.psec || '').replace(/\s+/g, '');
+    if (++u.tok.tries > 5) { delete u.tok; dirty(); out(429, page('Too many tries', '<p>Send /link in Telegram for a new link.</p>')); return true; }
+    const bad = msg => out(400, page('Not linked yet', `<p>${esc(msg)}</p><p><a href="">Try again</a></p>`));
+    if (!(kid && pem) && !(pid && psec)) { bad('Enter your Kalshi key, your Polymarket key, or both.'); return true; }
+    const creds = {}, got = [];
+    if (kid || pem) {
+      if (!(kid && pem)) { bad('For Kalshi, both the Key ID and the private key are needed.'); return true; }
+      try { const b = await kBalance(kclient(kid, pem)); creds.kid = kid; creds.pem = pem; got.push(`Kalshi (cash ${money(b.cash)})`); }
+      catch (e) { ulog(u, 'Kalshi key check failed', hide(e)); bad(/-> 401|-> 403/.test(e.message) ? 'Kalshi did not accept that key. Check the Key ID and the full private key.' : /DECODER|PEM|asn1|key/i.test(e.message) ? 'That private key could not be read. Paste the whole block, including the BEGIN and END lines.' : 'Could not reach Kalshi to check the key. Try again in a minute.'); return true; }
+    }
+    if (pid || psec) {
+      if (!(pid && psec)) { bad('For Polymarket, both the Key ID and the secret are needed.'); return true; }
+      const t = polyus.create({ req, log: () => {}, env: { POLY_US_KEY_ID: pid, POLY_US_SECRET: psec } });
+      let c = null; try { c = t.hasKeys() ? await t.balance() : null; } catch (e) { ulog(u, 'Polymarket key check failed', hide(e)); }
+      if (!c) { bad('Polymarket did not accept that key. Check the Key ID and the secret.'); return true; }
+      creds.pid = pid; creds.psec = psec; got.push(`Polymarket (cash ${money(c.cur)})`);
+    }
+    const old = (() => { try { return u.enc ? dec(u.enc) : {}; } catch (e) { return {}; } })();
+    u.enc = enc({ ...old, ...creds }); u.has = { k: !!(creds.kid || old.kid), p: !!(creds.pid || old.pid) }; delete u.tok; delete u.relink;
+    const first = u.status !== 'active'; u.status = 'active'; u.linkedAt = now(); if (first) u.paused = false;
+    unlock(u); dirty(); await save(true);
+    ulog(u, 'linked', got.map(x => x.split(' (')[0]).join(' + '));
+    out(200, page('Linked ✅', `<p>Linked: ${esc(got.join(', '))}. You can close this page.</p><p>The bot starts with the next 15-minute window and reports every buy and result in Telegram. Send /status there any time, or /pause to stop.</p>`));
+    await send(u.id, `✅ Linked: ${got.join(', ')}.\nThe bot trades for you from the next 15-minute window. You'll get every buy and result here.\n/status – your results · /pause – stop · /resume – start again`);
+    await say(`👤 ${u.name || u.id} linked ${got.map(x => x.split(' (')[0]).join(' + ')} and is now active.`);
+    return true;
+  }
+
+  // ---------- Kalshi trading for users ----------
+  function kRoll(u, cash) { const K = u.K = u.K || { pos: [], all: rec(), hi: rec(), lo: rec() }; const k = ctDay(now()); if (!K.day || K.day.k !== k) K.day = { k, ...rec(), start: cash || 0, stopped: false }; if (!K.day.start && cash) K.day.start = cash; return K; }
+  async function kBuy(u, sig) {
+    const L = live[u.id], K = kRoll(u); if (!L || !L.k) return;
+    if (K.pos.some(p => p.ev === sig.ev)) return;
+    if (K.day.stopped) { ulog(u, 'skip', sig.ticker, 'day stop'); return; }
+    const C = cfg(), lim = Math.max(sig.px, Math.min(C.LATE_MAX, r2(sig.px + (C.LATE_GRACE || 0.01))));
+    const mk = (await L.k.call('GET', `/markets/${sig.ticker}`)).market || {}; const idx = Number.isInteger(mk.exchange_index) ? mk.exchange_index : 0;
+    const b = await kBalance(L.k); kRoll(u, b.cash);
+    const open = K.pos.reduce((a, p) => a + p.cost, 0), money0 = b.cash + open;
+    let count = Math.max(1, Math.floor(money0 / (C.LATE_PER || 15)));
+    if (sig.px < 0.95) count = 1; if ((C.LATE_MAXN | 0) > 0) count = Math.min(count, C.LATE_MAXN | 0);
+    const room = Math.min((C.MAX_OPEN_PCT || 0.6) * money0 - open, b.cash - 0.02);
+    while (count > 0 && count * lim + feeTotal(count, lim) > room) count--;
+    if (count < 1) { ulog(u, 'skip', sig.ticker, 'no room', r2(room), 'cash', b.cash); return; }
+    const need = count * lim + feeTotal(count, lim) + 0.02;
+    if ((b.shards[idx] || 0) < need && Object.keys(b.shards).length > 1) { // move cash to the market's exchange shard (as the owner's account does)
+      const [src, sc] = Object.entries(b.shards).filter(([k]) => Number(k) !== idx).sort((x, y) => y[1] - x[1])[0] || [];
+      const short = r2(need - (b.shards[idx] || 0) + 0.10);
+      if (src === undefined || sc < short) { ulog(u, 'skip', sig.ticker, 'cash on the wrong shard'); return; }
+      try { await L.k.call('POST', '/portfolio/intra_exchange_instance_transfer', { source: 'event_contract', destination: 'event_contract', amount: Math.ceil(short * 10000), source_exchange_shard: Number(src), destination_exchange_shard: idx, client_transfer_id: crypto.randomUUID() }); }
+      catch (e) { ulog(u, 'skip', sig.ticker, 'shard transfer refused', hide(e)); return; }
+    }
+    const why = blocked() || (S.off ? 'users off' : u.paused ? 'paused' : null); if (why) return;
+    const body = { ticker: sig.ticker, side: sig.side === 'yes' ? 'bid' : 'ask', count: count.toFixed(2), price: (sig.side === 'yes' ? lim : 1 - lim).toFixed(4), time_in_force: 'immediate_or_cancel', self_trade_prevention_type: 'taker_at_cross', client_order_id: 'kusr-' + crypto.randomUUID(), exchange_index: idx };
+    const t0 = Math.floor(now() / 1000) - 2; let r;
+    try { r = await L.k.call('POST', '/portfolio/events/orders', body); }
+    catch (e) {
+      if (/-> 4\d\d/.test(e.message) && !/-> 408/.test(e.message)) { ulog(u, 'order refused', sig.ticker, hide(e)); return; }
+      ulog(u, 'order outcome unknown', sig.ticker, hide(e)); await pause(3000); // a timeout may still have filled: read the fills
+      let fs = []; try { fs = ((await L.k.call('GET', `/portfolio/fills?ticker=${sig.ticker}&min_ts=${t0}`)).fills || []).filter(f => (f.ticker || f.market_ticker) === sig.ticker); } catch (e2) { return; }
+      const n = fs.reduce((a, f) => a + cnt(f), 0); if (!(n > 0)) return;
+      const px = fs.reduce((a, f) => a + cnt(f) * Number(sig.side === 'yes' ? f.yes_price_dollars : f.no_price_dollars), 0) / n;
+      r = { fill_count: n, average_fill_price: sig.side === 'yes' ? px : 1 - px };
+    }
+    const filled = Number(r.fill_count) || 0; if (!(filled > 0)) { ulog(u, 'not filled', sig.ticker, sig.side, 'limit', lim); return; }
+    const avgY = Number(r.average_fill_price), px = avgY === avgY ? (sig.side === 'yes' ? avgY : 1 - avgY) : lim;
+    const fees = Number(r.average_fee_paid) === Number(r.average_fee_paid) ? Number(r.average_fee_paid) * filled : feeTotal(filled, px);
+    const p = { t: sig.ticker, ev: sig.ev, side: sig.side, px, n: filled, cost: r2(filled * px + fees), c: sig.c };
+    K.pos.push(p); dirty(); ulog(u, 'BUY', sig.ticker, sig.side, filled, px, p.cost);
+    return p;
+  }
+  let q = Promise.resolve();
+  const signal = sig => (S.lastSig = now(), q = q.then(() => signal1(sig)).catch(e => log('USERS signal failed', e.message))); // one at a time: each buy sees the previous one's open bets
+  const idle = () => q;
+  async function signal1(sig) { // the owner's 15-min decision: { ticker, ev, side, px, c }
+    if (!S.ready || S.off || blocked()) return;
+    const C = cfg(); if (!(sig.px >= C.LATE_MIN && sig.px <= C.LATE_MAX)) return;
+    for (const u of Object.values(U)) {
+      if (u.status !== 'active' || u.paused || !live[u.id] || !live[u.id].k) continue;
+      try { const p = await kBuy(u, sig); if (p) (u.buf = u.buf || []).push(p); } catch (e) { ulog(u, 'buy failed', sig.ticker, hide(e)); }
+    }
+  }
+  async function flush() { // one buy message per user per window (after the window's signals have settled)
+    if (now() - (S.lastSig || 0) < (test ? 0 : 8000)) return;
+    for (const u of Object.values(U)) { const b = u.buf; if (!b || !b.length) continue; u.buf = [];
+      await send(u.id, `🟢 BOUGHT (12½-minute rule)\n${b.map(p => `${p.side === 'yes' ? '⬆️' : '⬇️'} ${label(p.t).replace(/ ≥ \$[\d,.]+/, '')} · ${p.n} ${p.side.toUpperCase()} @ ${cents(p.px)} = ${money(p.cost)} · win +${money(p.n - p.cost)}`).join('\n')}`); }
+  }
+  async function kSettle(u) {
+    const L = live[u.id], K = u.K; if (!L || !L.k || !K || !K.pos.length) return;
+    const out = [];
+    for (const p of K.pos.filter(x => now() > x.c + 60e3)) {
+      let m; try { m = (await L.k.call('GET', `/markets/${p.t}`)).market || {}; } catch (e) { continue; }
+      const res = String(m.result || '').toLowerCase(); if (res !== 'yes' && res !== 'no') { if (now() > p.c + 6 * 3600e3) { K.pos = K.pos.filter(x => x !== p); ulog(u, 'gave up settling', p.t); } continue; }
+      const won = res === p.side, pl = r2((won ? p.n : 0) - p.cost);
+      K.pos = K.pos.filter(x => x !== p); kRoll(u);
+      for (const R of [K.all, K.day, p.px >= 0.95 ? K.hi : K.lo]) { R.n++; if (won) R.w++; R.sum = r2(R.sum + pl); R.cost = r2(R.cost + p.cost); }
+      out.push({ ...p, won, pl });
+    }
+    if (!out.length) return; dirty();
+    const D = K.day;
+    let stop = ''; if (!D.stopped && D.start > 0 && D.sum <= -0.5 * D.start) { D.stopped = true; stop = `\n🛑 Day stop: down ${money(-D.sum)} today (half the day's start). No more buys until midnight CT.`; }
+    await send(u.id, `🧾 RESULTS\n${out.map(x => `${x.won ? '✅' : '❌'} ${label(x.t).replace(/ ≥ \$[\d,.]+/, '')} ${x.side.toUpperCase()} @ ${cents(x.px)} ${sgn(x.pl)}`).join('\n')}\n📊 Today ${D.w}W·${D.n - D.w}L ${sgn(D.sum)} · all ${K.all.n} bets ${sgn(K.all.sum)}${stop}`);
+    ulog(u, 'RESULTS', out.length, 'today', D.n, D.sum);
+  }
+  let busy = false;
+  async function tick() { // every 10 s: Polymarket per user, Kalshi settlements, save
+    if (busy || !S.ready) return; busy = true;
+    try {
+      for (const u of Object.values(U)) { if (u.status !== 'active') continue; const L = live[u.id]; if (!L) continue;
+        if (L.pm && !u.paused && !S.off) { try { await L.pm.tick(); } catch (e) { ulog(u, 'Polymarket failed', hide(e)); } }
+        else if (L.pm) { try { await L.pm.settle(); } catch (e) { /* retried next tick */ } }
+        try { await kSettle(u); } catch (e) { ulog(u, 'settle failed', hide(e)); } }
+      for (const [id, L] of Object.entries(live)) if (L.pm) { const j = JSON.stringify(L.pm.blob()); if (j !== L.pj) { if (L.pj !== undefined) dirty(); L.pj = j; } } // Polymarket state changes inside the module
+      if (S.dirty && now() - S.savedAt > (test ? 0 : 15 * 60e3)) await save(); // Neon free plan: few writes (restarts hand users over directly)
+    } finally { busy = false; }
+  }
+
+  // ---------- Telegram ----------
+  const HELP = 'Commands\n/status – your money and results\n/pause – stop buying\n/resume – start again\n/link – link or update your Kalshi / Polymarket keys\n/help – this list';
+  async function status(u) {
+    const L = live[u.id] || {}, K = u.K || { all: rec(), pos: [] }, D = K.day && K.day.k === ctDay(now()) ? K.day : rec(), lines = [`📊 Your bot — ${u.paused ? '⏸ PAUSED' : S.off ? '⏸ off (owner)' : '▶️ running'}`];
+    if (L.k) { let c = '…'; try { c = money((await kBalance(L.k)).cash); } catch (e) { c = 'can\'t reach Kalshi'; }
+      lines.push(`\nKALSHI · cash ${c}${K.pos.length ? ` · ${K.pos.length} open` : ''}\n📅 Today ${D.n} · ${D.w}W·${D.n - D.w}L · ${sgn(D.sum)}${K.day && K.day.stopped && K.day.k === ctDay(now()) ? ' · 🛑 day stop' : ''}\n📈 All ${K.all.n} · ${K.all.w}W·${K.all.n - K.all.w}L · ${sgn(K.all.sum)}`); }
+    else if (!(u.has && u.has.k)) lines.push('\nKalshi: not linked (/link)');
+    if (L.pm) { try { await L.pm.balance(); } catch (e) { /* shown as … */ } lines.push('\n' + L.pm.lines().replace(/ \(ON[^)]*\)| \(OFF[^)]*\)/, '').replace('POLYMARKET REAL', 'POLYMARKET')); }
+    if (u.relink) lines.push('\n⚠️ Your keys need to be linked again: /link');
+    return send(u.id, lines.join('\n'));
+  }
+  async function onMessage(msg) { // any private message from someone who isn't the owner — returns true when handled
+    const id = String(msg.chat.id), t = String(msg.text || '').trim().toLowerCase(), u = U[id];
+    if (msg.chat.type !== 'private') return true; // groups: ignore
+    if (!u || u.status === 'removed') {
+      const name = [msg.from && msg.from.first_name, msg.from && msg.from.last_name].filter(Boolean).join(' ') || 'someone', un = msg.from && msg.from.username ? ' @' + msg.from.username : '';
+      if (!S.asked[id] || now() - S.asked[id] > 12 * 3600e3) { S.asked[id] = now(); await say(`👤 Access request: ${name}${un} (id ${id})\nTo let them use the bot: /adduser ${id} ${name.split(' ')[0]}`); }
+      await send(id, 'This is a private bot. Your request was sent to the owner — you\'ll get a message here once you\'re added.'); return true;
+    }
+    if (u.status === 'pending' || u.relink || t.startsWith('/link')) { if (!S.ready) return send(id, 'Starting up — try again in a minute.'), true;
+      await send(id, `🔐 Your private link to connect your accounts (works once, expires in 30 minutes):\n${newLink(u)}\n\nYour keys go straight to the bot, encrypted — never paste them into Telegram.`); await save(true); return true; }
+    if (t.startsWith('/pause')) { u.paused = true; dirty(); await save(true); await send(id, '⏸ Paused. No new buys; open bets still settle. /resume to start again.'); return true; }
+    if (t.startsWith('/resume')) { u.paused = false; dirty(); await save(true); await send(id, '▶️ Running. The next buys come at the next 12½-minute mark.'); return true; }
+    if (t.startsWith('/status') || t.startsWith('/start')) { await status(u); return true; }
+    await send(id, HELP); return true;
+  }
+  async function admin(t, raw) { // owner commands — returns a reply, or null when not a user command
+    const a = String(raw || '').trim().split(/\s+/), cmd = t.split(/\s+/)[0];
+    if (cmd === '/adduser') {
+      const id = a[1]; if (!/^-?\d{4,15}$/.test(id || '')) return 'Use: /adduser <telegram id> [name]  (the id is in the access request message)';
+      if (Object.values(U).filter(x => x.status !== 'removed').length >= MAX_USERS && !U[id]) return `User limit (${MAX_USERS}) reached.`;
+      const u = U[id] = { ...(U[id] || {}), id, name: a.slice(2).join(' ').slice(0, 40) || (U[id] && U[id].name) || '', status: U[id] && U[id].status === 'active' ? 'active' : 'pending', created: (U[id] && U[id].created) || now() };
+      const r = await send(id, `👋 You've been added to the trading bot.\n🔐 Connect your own Kalshi (and Polymarket US, if you have it) here — works once, expires in 30 minutes:\n${newLink(u)}\n\nYour keys go straight to the bot, encrypted. Never paste keys into Telegram.\n${HELP}`);
+      await save(true);
+      return r && r.ok ? `✅ ${u.name || id} added — signup link sent to them.` : `✅ ${u.name || id} added, but I couldn't message them yet: they must open the bot and press Start first. Then they'll get the link when they send /link.`;
+    }
+    if (cmd === '/removeuser' || cmd === '/pauseuser' || cmd === '/resumeuser') {
+      const u = U[a[1]]; if (!u) return `No user ${a[1] || ''}. /users lists them.`;
+      if (cmd === '/removeuser') { u.status = 'removed'; delete u.enc; delete u.tok; delete live[u.id]; u.has = {}; await save(true); await send(u.id, 'Your access to the bot has ended. Your keys were deleted from the bot — you can also delete them in your Kalshi/Polymarket account.'); return `🗑 ${u.name || u.id} removed; their keys were deleted.`; }
+      u.paused = cmd === '/pauseuser'; await save(true); return `${u.paused ? '⏸' : '▶️'} ${u.name || u.id} ${u.paused ? 'paused' : 'resumed'}.`;
+    }
+    if (cmd === '/usersoff' || cmd === '/userson') { S.off = cmd === '/usersoff'; dirty(); await save(true); return S.off ? '⏸ All users paused (your own trading is unchanged). /userson to resume.' : '▶️ Users trading again.'; }
+    if (cmd === '/users') {
+      const xs = Object.values(U).filter(u => u.status !== 'removed'); if (!xs.length) return '👥 No users yet. When someone messages the bot you get an access request with an /adduser command.';
+      return `👥 USERS${S.off ? ' (⏸ all off)' : ''}\n` + xs.map(u => { const K = u.K || { all: rec() }, D = K.day && K.day.k === ctDay(now()) ? K.day : rec(), P = live[u.id] && live[u.id].pm ? live[u.id].pm.state.all : null;
+        return `${u.status === 'active' ? (u.paused ? '⏸' : '🟢') : '⏳'} ${u.name || '—'} (${u.id}) · ${u.status}${u.has && u.has.k ? ' · Kalshi' : ''}${u.has && u.has.p ? ' · Poly' : ''}\n   Kalshi today ${D.w}W·${D.n - D.w}L ${sgn(D.sum)} · all ${K.all.n} ${sgn(K.all.sum)}${P ? ` · Poly all ${P.n} ${sgn(P.sum)}` : ''}`; }).join('\n') + '\n/adduser <id> [name] · /pauseuser <id> · /resumeuser <id> · /removeuser <id> · /usersoff · /userson';
+    }
+    return null;
+  }
+  const userCommands = [{ command: 'status', description: 'Your money and results' }, { command: 'pause', description: 'Stop buying' }, { command: 'resume', description: 'Start again' }, { command: 'link', description: 'Link your Kalshi / Polymarket keys' }, { command: 'help', description: 'Commands' }];
+
+  return { U, S, load, save, web, signal, idle, flush, tick, onMessage, admin, userCommands, enc, dec, newLink, kBuy, kSettle, handBlob: () => ({ at: now(), off: S.off, u: blob() }) };
+}
+
+module.exports = { create, cleanPem };
