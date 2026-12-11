@@ -2337,6 +2337,9 @@ if (env.BOT_TEST !== '1') {
   setTimeout(pollNews, 20e3); setInterval(pollNews, 2 * 60e3);
   setTimeout(() => PMU.selfCheck().catch(() => {}), 25e3);
   let pmBusy = false; setInterval(async () => { if (pmBusy || S.standby || !S.settingsReady) return; pmBusy = true; try { await PMU.tick(); } catch (e) { log('POLYUS failed', e.message); } try { await PM.tick(); } catch (e) { log('POLY failed', e.message); } finally { pmBusy = false; } }, 10e3); // Polymarket paper: buys at 12½ min, settles from Polymarket's resolution
+  let noteBusy = false, noteLast = ''; setInterval(async () => { if (noteBusy || S.standby || !S.settingsReady || !DB.on) return; noteBusy = true; // v42.8: Claude's 2-hour check reports reach Telegram through Neon (no keys leave Render)
+    try { const n = await dbGet('claude_note'); if (n && n.id && n.text && n.id !== noteLast) { noteLast = n.id; await dbq("delete from bot_state where k = 'claude_note'"); await say('🤖 COO CHECK (Claude)\n' + String(n.text).slice(0, 3500)); } }
+    catch (e) { log('NOTE failed', e.message); } finally { noteBusy = false; } }, 60e3);
   let otBusy = false; setInterval(async () => { if (otBusy) return; otBusy = true; try { await OT.tick(); await flushBuys(); } catch (e) { log('OTHER failed', e.message); } finally { otBusy = false; } }, 60e3); // weather every 10 min, sports every minute
 }
 // keep the free Render instance awake
