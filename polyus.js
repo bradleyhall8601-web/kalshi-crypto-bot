@@ -41,11 +41,13 @@ function bookOf(b) { // YES book: best bid/ask and the shares resting there
   return { bid, ask, bidSize: bids.filter(x => x.p === bid).reduce((s, x) => s + x.s, 0), askSize: asks.filter(x => x.p === ask).reduce((s, x) => s + x.s, 0), state: d.state };
 }
 
-function create({ req, log = () => {}, say = async () => {}, cfg = () => ({}), money = x => '$' + x.toFixed(2), env = process.env, now = () => Date.now(), blocked = () => null }) {
+function create({ req: req0, log = () => {}, say = async () => {}, cfg = () => ({}), money = x => '$' + x.toFixed(2), env = process.env, now = () => Date.now(), blocked = () => null }) {
   const sign = signer(env.POLY_US_KEY_ID, env.POLY_US_SECRET);
+  const pause = ms => (env.BOT_TEST === '1' || ms <= 0) ? Promise.resolve() : new Promise(r => setTimeout(r, ms));
+  const req = async (url, o, tries = 0) => { try { return await req0(url, o); } catch (e) { if (/-> 429/.test(e.message) && tries < 3 && !(o && o.method === 'POST')) { await pause(700 * (tries + 1)); return req(url, o, tries + 1); } throw e; } }; // live 12/11 11:42: the gateway answered 429 to back-to-back book reads
   const state = { all: rec(), hi: rec(), lo: rec(), day: { k: '', ...rec(), start: 0, stopped: false }, p: [], done: {}, noShort: '', cash: null, last: null };
   let errAt = 0;
-  const err = (what, e) => { state.last = { at: now(), what, msg: String(e && e.message || e).replace(/X-PM-[A-Za-z-]+:[^,}]*/g, '').replace(/Headers\.append:.*$/s, 'a request header was invalid (value hidden)').replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f-]{4,}/gi, '[key id]').slice(0, 160) }; if (now() - errAt > 1800e3) { errAt = now(); log('POLYUS failed', what, state.last.msg); } };
+  const err = (what, e) => { state.last = { at: now(), what, msg: String(e && e.message || e).replace(/X-PM-[A-Za-z-]+:[^,}]*/g, '').replace(/Headers\.append:.*$/s, 'a request header was invalid (value hidden)').replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f-]{4,}/gi, '[key id]').slice(0, 160) }; if (now() - errAt > 60e3) { errAt = now(); log('POLYUS failed', what, state.last.msg); } };
   const auth = async (method, path, body) => req(API + path, { method, body, headers: { ...sign(method, path.split('?')[0]), 'Idempotency-Key': crypto.randomUUID() } });
   const on = () => !!sign && Number(cfg().POLY_LIVE) !== 0;
 
@@ -126,7 +128,7 @@ function create({ req, log = () => {}, say = async () => {}, cfg = () => ({}), m
         let list = []; try { list = await markets(close); } catch (e) { err('markets', e); }
         if (!list.length) log('POLYUS no 15-min crypto markets found closing', new Date(close * 1000).toISOString());
         const bought = [];
-        for (const m of list) { if (state.done[m.slug]) continue; try { const p = await enter(m, close); if (p && p.slug) bought.push(p); } catch (e) { err(`entry ${m.slug}`, e); } }
+        for (const m of list) { if (state.done[m.slug]) continue; await pause(250); try { const p = await enter(m, close); if (p && p.slug) bought.push(p); } catch (e) { err(`entry ${m.slug}`, e); } }
         if (bought.length) await say(`🟣 POLYMARKET REAL BUY (12½-minute, same rule as Kalshi)\n${bought.map(x => `${x.up ? '⬆️' : '⬇️'} ${x.coin} 15-min · ${ctTime(x.c - WIN * 1000)} · ${x.n} ${x.up ? 'UP' : 'DOWN'} @ ${Math.round(x.px * 1000) / 10}¢ = ${money(x.cost)}`).join('\n')}`);
       }
     }
