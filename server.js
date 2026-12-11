@@ -390,9 +390,14 @@ async function leaseCheck() { // a newer copy wrote its start time into the pinn
   const r = await tg('getChat', { chat_id: OWNER }); if (!r.ok) return; // can't tell: keep going (the other guards still apply)
   let b = null; try { b = parsePinned(r.result.pinned_message && r.result.pinned_message.text); } catch (e) { return; }
   const o = b && b.OWNER; if (!o || o.id === BOOT.id) return;
-  if (Number(o.at) > BOOT.at) { S.standby = true; log('STANDBY', 'newer copy', o.id, 'started', new Date(Number(o.at)).toISOString(), '— this copy', BOOT.id, 'stops trading, saving and messaging'); }
+  if (Number(o.at) > BOOT.at) { S.standby = true; log('STANDBY', 'newer copy', o.id, 'started', new Date(Number(o.at)).toISOString(), '— this copy', BOOT.id, 'stops trading, saving and messaging'); pmHandOver(); }
   else saveSettings().catch(() => {}); // an older copy overwrote the owner mark: take it back
 }
+async function pmHandOver() { // v42.9: on hand-over, pass the Polymarket records straight to the new copy (Neon 'extras' is written only every 30 min, so a restart lost recent bets and re-sent old results — live 12/11 1:17 PM)
+  if (!DB.on) return; try { await dbPut('pmhand', { at: Date.now(), from: BOOT.id, polyus: PMU.blob(), poly: PM.blob() }); log('PM HANDOVER saved', `real ${PMU.state.all.n} bets / ${PMU.state.p.length} open, paper ${PM.state.all.n}`); } catch (e) { log('PM HANDOVER save failed', e.message); } }
+async function pmTakeOver() { // the new copy: take the old copy's hand-over if it was written after this copy started
+  if (!DB.on) return false; try { const h = await dbGet('pmhand'); if (!h || !(Number(h.at) > BOOT.at) || h.from === BOOT.id) return false;
+    if (h.polyus) PMU.load(h.polyus); if (h.poly) PM.load(h.poly); log('PM HANDOVER loaded', `real ${PMU.state.all.n} bets / ${PMU.state.p.length} open, paper ${PM.state.all.n}`); return true; } catch (e) { log('PM HANDOVER load failed', e.message); return false; } }
 process.on('SIGTERM', () => { S.standby = true; log('SIGTERM', BOOT.id, '— standing down'); setTimeout(() => process.exit(0), 1500); }); // Render's shutdown signal (60 s after the new copy is live)
 const cnt = (o, k = 'count') => { const a = num(o[k + '_fp']); return a === a ? a : (num(o[k]) || 0); };
 const feeTotal = (c, p) => Math.ceil(0.07 * c * p * (1 - p) * 100 - 1e-9) / 100;
@@ -2336,7 +2341,7 @@ if (env.BOT_TEST !== '1') {
   setTimeout(runResearch, 3 * 60e3); setInterval(runResearch, 6 * 3600e3);
   setTimeout(pollNews, 20e3); setInterval(pollNews, 2 * 60e3);
   setTimeout(() => PMU.selfCheck().catch(() => {}), 25e3);
-  let pmBusy = false; setInterval(async () => { if (pmBusy || S.standby || !S.settingsReady) return; pmBusy = true; try { await PMU.tick(); } catch (e) { log('POLYUS failed', e.message); } try { await PM.tick(); } catch (e) { log('POLY failed', e.message); } finally { pmBusy = false; } }, 10e3); // Polymarket paper: buys at 12½ min, settles from Polymarket's resolution
+  let pmBusy = false, pmReady = false; const pmTry = async () => { if (pmReady) return; if (await pmTakeOver() || Date.now() - BOOT.at > 45e3) pmReady = true; }; setInterval(async () => { if (pmBusy || S.standby || !S.settingsReady) return; if (!pmReady) { pmBusy = true; try { await pmTry(); } finally { pmBusy = false; } if (!pmReady) return; } pmBusy = true; try { await PMU.tick(); } catch (e) { log('POLYUS failed', e.message); } try { await PM.tick(); } catch (e) { log('POLY failed', e.message); } finally { pmBusy = false; } }, 10e3); // Polymarket paper: buys at 12½ min, settles from Polymarket's resolution
   let noteBusy = false, noteLast = ''; setInterval(async () => { if (noteBusy || S.standby || !S.settingsReady || !DB.on) return; noteBusy = true; // v42.8: Claude's 2-hour check reports reach Telegram through Neon (no keys leave Render)
     try { const n = await dbGet('claude_note'); if (n && n.id && n.text && n.id !== noteLast) { noteLast = n.id; await dbq("delete from bot_state where k = 'claude_note'"); await say('🤖 COO CHECK (Claude)\n' + String(n.text).slice(0, 3500)); } }
     catch (e) { log('NOTE failed', e.message); } finally { noteBusy = false; } }, 60e3);
