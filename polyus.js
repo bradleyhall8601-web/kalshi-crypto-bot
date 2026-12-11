@@ -134,7 +134,7 @@ function create({ req, log = () => {}, say = async () => {}, cfg = () => ({}), m
 
   async function selfCheck() {
     if (!sign) { const names = Object.keys(env).filter(k => /poly/i.test(k)); log('POLYUS keys not usable:', keyProblem(env.POLY_US_KEY_ID, env.POLY_US_SECRET), '| env names containing "poly":', names.join(', ') || 'none', '— real Polymarket trading off; paper continues'); return null; }
-    try { const c = await balance(); log('POLYUS SELFCHECK balance', c.cur, 'buying power', c.bp); return c; } catch (e) { err('selfcheck', e); return null; }
+    try { const c = await balance(); log('POLYUS SELFCHECK balance', c.cur, 'buying power', c.bp); return c; } catch (e) { err('selfcheck', e); if (/-> 401/.test(e.message)) log('POLYUS key check:', secretShape(env.POLY_US_SECRET), '| key id', String(env.POLY_US_KEY_ID || '').replace(/\s+/g, '').length, 'chars'); return null; }
   }
 
   function lines() {
@@ -147,4 +147,10 @@ function create({ req, log = () => {}, say = async () => {}, cfg = () => ({}), m
   return { state, tick, settle, enter, markets, balance, selfCheck, lines, blob, load, live: on, hasKeys: () => !!sign };
 }
 
-module.exports = { create, signer, keyProblem, bookOf, fee };
+function secretShape(secretB64) { // length facts + whether a 64-byte secret's second half matches the public key of its first half; never any key material
+  const sec = String(secretB64 || '').replace(/\s+/g, ''), raw = Buffer.from(sec.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+  let pubOk = 'n/a';
+  if (raw.length >= 64) { try { const k = crypto.createPrivateKey({ key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), raw.subarray(0, 32)]), format: 'der', type: 'pkcs8' }); pubOk = crypto.createPublicKey(k).export({ format: 'der', type: 'spki' }).subarray(12).equals(raw.subarray(32, 64)) ? 'yes' : 'NO — the secret was changed or mis-copied'; } catch (e) { pubOk = 'error'; } }
+  return `secret ${sec.length} chars → ${raw.length} bytes; halves match: ${pubOk}`;
+}
+module.exports = { create, signer, keyProblem, secretShape, bookOf, fee };
