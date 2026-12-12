@@ -24,7 +24,7 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
       if (path.startsWith('/portfolio/balance?exchange_index=')) { const ix = Number(path.split('=')[1]); return { balance: X.sh ? (X.sh[ix] || 0) : (ix === 0 ? X.cash : 0) }; }
       if (path === '/portfolio/balance') return { balance: X.cash, balance_breakdown: X.sh ? Object.entries(X.sh).map(([k, v]) => ({ exchange_index: Number(k), balance: (v / 100).toFixed(4) })) : [{ exchange_index: 0, balance: (X.cash / 100).toFixed(4) }] };
       if (path === '/portfolio/intra_exchange_instance_transfer' && m === 'POST') { X.transfers.push(o.body); const c = Math.round(o.body.amount / 100); X.sh[o.body.source_exchange_shard] -= c; X.sh[o.body.destination_exchange_shard] = (X.sh[o.body.destination_exchange_shard] || 0) + c; return {}; }
-      if (path.startsWith('/markets/')) { const tk = path.split('/')[2]; return { market: { ticker: tk, exchange_index: X.idx[tk] || 0, result: X.result[tk] || '' } }; }
+      if (path.startsWith('/markets/')) { const tk = path.split('/')[2]; return { market: { ticker: tk, exchange_index: X.idx[tk] || 0, result: X.result[tk] || '', ...(X.ask && X.ask[tk] != null ? { yes_ask: X.ask[tk], no_ask: X.ask[tk] } : {}) } }; }
       if (path === '/portfolio/events/orders' && m === 'POST') { if (X.refuse) throw new Error('POST -> 400: refused'); if (X.sh && !((X.sh[o.body.exchange_index] || 0) >= Number(o.body.count) * 100)) throw new Error('POST -> 400: insufficient_balance'); X.orders.push(o.body); if (!X.fill) return { fill_count: '0.00' }; X.cash -= Math.round(Number(o.body.count) * (o.body.side === 'bid' ? Number(o.body.price) : 1 - Number(o.body.price)) * 100 + 1); return { fill_count: o.body.count, average_fill_price: o.body.price, average_fee_paid: '0.0050' }; }
       throw new Error('unexpected ' + path);
     }
@@ -106,6 +106,10 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
   ok(US.U['5551234'].K.day.stopped && /Day stop/.test(last('5551234').text), 'losing half the day\'s start → day stop message');
   const n3 = X.orders.length; await US.signal({ ticker: 'KXBNB15M-B', ev: 'KXBNB15M-B', side: 'yes', px: 0.97, c: T + 150e3 }); await US.idle(); ok(X.orders.length === n3, 'no buys after the day stop');
   T += 24 * 3600e3; await US.signal({ ticker: 'KXBNB15M-C', ev: 'KXBNB15M-C', side: 'yes', px: 0.97, c: T + 150e3 }); await US.idle(); ok(X.orders.length === n3 + 1, 'a new day starts fresh');
+  { const n0 = X.orders.length; X.ask = { 'KXXRP15M-F': 87 }; await US.signal({ ticker: 'KXXRP15M-F', ev: 'KXXRP15M-F', side: 'yes', px: 0.9, c: T + 150e3 }); await US.idle();
+    ok(X.orders.length === n0, 'no user buy when the ask fell under the floor before the order (live 12/12 XRP 87¢)');
+    X.ask = { 'KXXRP15M-G': 92 }; await US.signal({ ticker: 'KXXRP15M-G', ev: 'KXXRP15M-G', side: 'yes', px: 0.96, c: T + 150e3 }); await US.idle();
+    ok(X.orders.length === n0 + 1 && X.orders[X.orders.length - 1].count === '1.00', 'a 96¢ signal that is 92¢ at the order buys 1 contract'); X.ask = null; }
 
   console.log('\n6. User commands — their own bot only');
   await US.onMessage(msg('5551234', '/status')); ok(/Your bot — ▶️ running/.test(last('5551234').text) && /KALSHI · cash/.test(last('5551234').text) && /POLYMARKET/.test(last('5551234').text), '/status shows their own Kalshi and Polymarket');

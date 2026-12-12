@@ -161,6 +161,13 @@ function create(o) {
       if (have < need) { ulog(u, 'skip', sig.ticker, 'transfer not landed yet'); return; }
     }
     const why = blocked() || (S.off ? 'users off' : u.paused ? 'paused' : null); if (why) return;
+    // Re-read the book right before the order, as the owner's buy does: a buy limit has no floor, and a user's order goes out seconds after
+    // the signal (queue + cash reads). Live 12/12 7:27 AM CT: owner skipped XRP when it fell to 88¢; both users filled at 87–88¢ (floor 90¢).
+    const mq = (await L.k.call('GET', `/markets/${sig.ticker}`)).market || {}, ask = d(mq, sig.side === 'yes' ? 'yes_ask' : 'no_ask');
+    if (ask === ask) {
+      if (!(ask > 0) || ask < uMin(u) || ask > C.LATE_MAX) { ulog(u, 'skip', sig.ticker, sig.side, 'ask now', ask, 'outside', uMin(u), '–', C.LATE_MAX); return; }
+      if (ask < 0.95 && count > 1) count = 1;
+    }
     const body = { ticker: sig.ticker, side: sig.side === 'yes' ? 'bid' : 'ask', count: count.toFixed(2), price: (sig.side === 'yes' ? lim : 1 - lim).toFixed(4), time_in_force: 'immediate_or_cancel', self_trade_prevention_type: 'taker_at_cross', client_order_id: 'kusr-' + crypto.randomUUID(), exchange_index: idx };
     const t0 = Math.floor(now() / 1000) - 2; let r;
     try { r = await L.k.call('POST', '/portfolio/events/orders', body); }
