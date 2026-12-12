@@ -39,9 +39,10 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
     'cpcxrp-xrp-updown-15m-x': { bids: [lv(0.995, 30)], offers: [lv(0.996, 30)] }, // over 99¢ → skip
   };
   const orders = [], settle = {}, said = [], logs = [];
-  let cash = 35, shortOk = true, dry = 0, book429 = 0;
+  let cash = 35, shortOk = true, dry = 0, book429 = 0, bbo429 = 0; const bbo = {};
   const req = async (url, o = {}) => {
     if (url.includes('/v1/markets?')) return { markets: M };
+    { const mb = url.match(/\/v1\/markets\/([^/]+)\/bbo$/); if (mb) { if (bbo429 > 0) { bbo429--; throw new Error(`GET ${url} -> 429: <!doctype html>`); } const bk = bbo[mb[1].replace(/-w\w+$/, '')] || books[mb[1].replace(/-w\w+$/, '')] || {}; const px = a => (a || []).map(x => Number(x.px.value)); return { marketData: { marketSlug: mb[1], bestBid: { value: String(px(bk.bids).length ? Math.max(...px(bk.bids)) : 0) }, bestAsk: { value: String(px(bk.offers).length ? Math.min(...px(bk.offers)) : 0) } } }; } }
     let m = url.match(/\/v1\/markets\/([^/]+)\/book$/); if (m && o.fresh && book429 > 0) { book429--; throw new Error(`GET ${url} -> 429: <!doctype html>`); } if (m) return { marketData: { marketSlug: m[1], state: 'MARKET_STATE_OPEN', ...books[m[1].replace(/-w\w+$/, '')] } };
     m = url.match(/\/v1\/markets\/([^/]+)\/settlement$/); if (m) { if (!(m[1] in settle)) throw new Error('GET -> 404: not settled'); return { slug: m[1], settlement: settle[m[1]] }; }
     if (url.endsWith('/v1/account/balances')) { ok.authSeen = o.headers && o.headers['X-PM-Signature']; return { balances: [{ currentBalance: cash, buyingPower: cash, currency: 'USD' }] }; }
@@ -91,9 +92,19 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
   ok(U.state.noShort === U.state.day.k && logs.some(l => /short refused/.test(l)), 'if Polymarket refuses selling YES (Down bet), Down favorites stop for the day — Up favorites continue');
   const W4 = W3 + 900; T = (W4 + 900 - 150) * 1000; win(W4); const o2 = orders.length; await U.tick();
   ok(!orders.slice(o2).some(o => o.side === 'ASK') && orders.slice(o2).some(o => o.side === 'BID'), 'next window: no ASK tried, BID still placed');
-  { const G = polyus.create({ req, env, cfg: () => C, now: () => T, log: (...a) => logs.push(a.join(' ')) }); shortOk = true; dry = 1; book429 = 9;
+  { // live 12/12: the book lagged — retry from the fresh best bid/offer (up to 3¢ above the quote), not the same stale price
+    const S2 = polyus.create({ req, env, cfg: () => C, now: () => T, log: (...a) => logs.push(a.join(' ')) }); shortOk = true; cash = 35; dry = 1;
+    const W4s = W4 + 1800; T = (W4s + 900 - 150) * 1000; win(W4s); for (const k of Object.keys(books)) delete books[k];
+    books['cpc-btc-updown-15m-x'] = { bids: [lv(0.92, 30)], offers: [lv(0.93, 30)] }; bbo['cpc-btc-updown-15m-x'] = { bids: [lv(0.94, 30)], offers: [lv(0.95, 30)] };
+    const o5 = orders.length; await S2.tick(); const b5 = orders.slice(o5).filter(o => /btc/.test(o.marketSlug));
+    ok(b5.length === 2 && b5[1].price.value === '0.960', 'expired at the stale 93¢ quote → retried from the fresh 95¢ best offer (limit 96¢)', JSON.stringify(b5.map(o => o.price.value)));
+    bbo['cpc-btc-updown-15m-x'] = { bids: [lv(0.97, 30)], offers: [lv(0.98, 30)] }; dry = 1; const W4t = W4s + 900; T = (W4t + 900 - 150) * 1000; win(W4t); const o6 = orders.length; await S2.tick();
+    ok(orders.slice(o6).filter(o => /btc/.test(o.marketSlug)).length === 1 && logs.some(l => /no retry/.test(l)), 'no retry when the fresh price is more than 3¢ above the quote (98¢ vs 93¢)');
+    dry = 1; bbo429 = 9; bbo['cpc-btc-updown-15m-x'] = null; const W4u = W4t + 900; T = (W4u + 900 - 150) * 1000; win(W4u); const o7 = orders.length; await S2.tick();
+    ok(orders.slice(o7).filter(o => /btc/.test(o.marketSlug)).length === 2, 'if the best bid/offer read fails, the book is read instead and the retry still goes out'); bbo429 = 0; dry = 0; delete bbo['cpc-btc-updown-15m-x']; }
+  { const G = polyus.create({ req, env, cfg: () => C, now: () => T, log: (...a) => logs.push(a.join(' ')) }); shortOk = true; dry = 1; book429 = 9; bbo429 = 9;
     const W4b = W4 + 900; T = (W4b + 900 - 150) * 1000; win(W4b); for (const k of Object.keys(books)) delete books[k]; books['cpceth-eth-updown-15m-x'] = { bids: [lv(0.05, 30)], offers: [lv(0.06, 30)] }; await G.tick();
-    ok(G.state.noShort === '', 'a 429 on the re-quote after an expired Down order does NOT switch Down favorites off for the day (live 12/12 1:57 AM CT: one 429 → Down skipped all day)'); dry = 0; book429 = 0; }
+    ok(G.state.noShort === '', 'a 429 on the re-quote after an expired Down order does NOT switch Down favorites off for the day (live 12/12 1:57 AM CT: one 429 → Down skipped all day)'); dry = 0; book429 = 0; bbo429 = 0; }
   const B = polyus.create({ req, env, cfg: () => C, now: () => T, blocked: () => 'a newer copy of the bot is running', log: (...a) => logs.push(a.join(' ')) });
   const W5 = W4 + 900; T = (W5 + 900 - 150) * 1000; win(W5); const o3 = orders.length; await B.tick();
   ok(orders.length === o3 && logs.some(l => /newer copy/.test(l)), 'no orders while another copy of the bot is running');

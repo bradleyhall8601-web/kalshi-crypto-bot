@@ -97,7 +97,13 @@ function create({ req: req0, log = () => {}, say = async () => {}, cfg = () => (
     let res;
     try { res = await place(yesPx, n);
       if (!(res.filled > 0)) {
-        const B2 = bookOf(await req(`${GW}/v1/markets/${slug}/book`, { fresh: true })), y2 = up ? B2.ask : B2.bid, p2 = up ? y2 : r4(1 - y2), m2 = (B2.bid && B2.ask) ? (B2.bid + B2.ask) / 2 : 0.5;
+        // live 12/12: ~half of real orders expired, and the instant re-read returned the same (stale) price, so the retry expired too
+        // (e.g. 11:00 AM ETH Down quoted 97¢ while Kalshi traded the same move at 99¢). Wait for the gateway to refresh, read the light
+        // best-bid/offer endpoint (a separate read from the book), and fall back to the book only if that read fails.
+        await pause(1500);
+        let B2; try { const q = await req(`${GW}/v1/markets/${slug}/bbo`, { fresh: true }), d2 = (q && (q.marketData || q)) || {}; B2 = { bid: num(d2.bestBid) || 0, ask: num(d2.bestAsk) || 0 }; if (!(B2.bid > 0 || B2.ask > 0)) throw new Error('empty bbo'); }
+        catch (e2) { B2 = bookOf(await req(`${GW}/v1/markets/${slug}/book`, { fresh: true })); }
+        const y2 = up ? B2.ask : B2.bid, p2 = up ? y2 : r4(1 - y2), m2 = (B2.bid && B2.ask) ? (B2.bid + B2.ask) / 2 : (up ? 1 : 0);
         if (y2 > 0 && (m2 >= 0.5) === up && p2 <= Math.min(hi, px + 0.03) && p2 >= lo && open + n * p2 + fee(n, p2) <= 0.6 * money0) res = await place(y2, n);
         else log('POLYUS no retry', slug, up ? 'Up' : 'Down', 'now', p2);
       } }
