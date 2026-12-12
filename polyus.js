@@ -104,7 +104,7 @@ function create({ req: req0, log = () => {}, say = async () => {}, cfg = () => (
         let B2; try { const q = await req(`${GW}/v1/markets/${slug}/bbo`, { fresh: true }), d2 = (q && (q.marketData || q)) || {}; B2 = { bid: num(d2.bestBid) || 0, ask: num(d2.bestAsk) || 0 }; if (!(B2.bid > 0 || B2.ask > 0)) throw new Error('empty bbo'); }
         catch (e2) { B2 = bookOf(await req(`${GW}/v1/markets/${slug}/book`, { fresh: true })); }
         const y2 = up ? B2.ask : B2.bid, p2 = up ? y2 : r4(1 - y2), m2 = (B2.bid && B2.ask) ? (B2.bid + B2.ask) / 2 : (up ? 1 : 0);
-        if (y2 > 0 && (m2 >= 0.5) === up && p2 <= Math.min(hi, px + 0.03) && p2 >= lo && open + n * p2 + fee(n, p2) <= 0.6 * money0) res = await place(y2, n);
+        if (y2 > 0 && (m2 >= 0.5) === up && p2 <= Math.min(hi, px + 0.03) && p2 >= lo && open + n * Math.min(hi, r4(px + 0.03)) + fee(n, p2) <= 0.6 * money0) { const capP = Math.min(hi, r4(px + 0.03)); res = await place(up ? r4(capP - 0.01) : r4(1 - capP + 0.01), n); } // retry limit = the approved ceiling (quote +3¢, never past latemax); the fill is still at the best price resting (live 12/12 11:42: Down 92¢ re-priced 1¢ up, still expired)
         else log('POLYUS no retry', slug, up ? 'Up' : 'Down', 'now', p2);
       } }
     catch (e) { if (!up && /^POST\b/.test(e.message) && /-> 4(?!29)\d\d/.test(e.message)) { /* only the order itself being refused — live 12/12: a 429 on the re-quote's book read switched Down off all day */ state.noShort = ctDay(now()); state.noShortWhy = String(e.message).slice(0, 80); log('POLYUS short refused — Up favorites only for today', slug); } return err(`order ${slug}`, e); }

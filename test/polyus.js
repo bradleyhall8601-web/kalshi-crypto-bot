@@ -98,6 +98,8 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
     books['cpc-btc-updown-15m-x'] = { bids: [lv(0.92, 30)], offers: [lv(0.93, 30)] }; bbo['cpc-btc-updown-15m-x'] = { bids: [lv(0.94, 30)], offers: [lv(0.95, 30)] };
     const o5 = orders.length; await S2.tick(); const b5 = orders.slice(o5).filter(o => /btc/.test(o.marketSlug));
     ok(b5.length === 2 && b5[1].price.value === '0.960', 'expired at the stale 93¢ quote → retried from the fresh 95¢ best offer (limit 96¢)', JSON.stringify(b5.map(o => o.price.value)));
+    { bbo['cpc-btc-updown-15m-x'] = { bids: [lv(0.93, 30)], offers: [lv(0.94, 30)] }; dry = 1; const W4d = W4s + 900 * 10; T = (W4d + 900 - 150) * 1000; win(W4d); const od = orders.length; await S2.tick(); const bd = orders.slice(od).filter(o => /btc/.test(o.marketSlug));
+      ok(bd.length === 2 && bd[1].price.value === '0.960', 'the retry bids up to the approved ceiling (quote 93¢ + 3¢ = 96¢), filling at the best price resting', JSON.stringify(bd.map(o => o.price.value))); }
     bbo['cpc-btc-updown-15m-x'] = { bids: [lv(0.97, 30)], offers: [lv(0.98, 30)] }; dry = 1; const W4t = W4s + 900; T = (W4t + 900 - 150) * 1000; win(W4t); const o6 = orders.length; await S2.tick();
     ok(orders.slice(o6).filter(o => /btc/.test(o.marketSlug)).length === 1 && logs.some(l => /no retry/.test(l)), 'no retry when the fresh price is more than 3¢ above the quote (98¢ vs 93¢)');
     dry = 1; bbo429 = 9; bbo['cpc-btc-updown-15m-x'] = null; const W4u = W4t + 900; T = (W4u + 900 - 150) * 1000; win(W4u); const o7 = orders.length; await S2.tick();
