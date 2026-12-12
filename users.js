@@ -139,20 +139,26 @@ function create(o) {
     while (count > 0 && count * lim + feeTotal(count, lim) > room) count--;
     if (count < 1) { ulog(u, 'skip', sig.ticker, 'no room', r2(room), 'cash', b.cash); return; }
     const need = count * lim + feeTotal(count, lim) + 0.02;
-    if ((b.shards[idx] || 0) < need && Object.keys(b.shards).length >= 1) { // move cash to the market's exchange shard (as the owner's account does) — live 12/11 4:42 PM: with all cash on one shard, every other market was refused (insufficient_balance)
+    // Kalshi keeps cash per exchange section (shard) and an order spends only its market's section. The per-section balance is read
+    // directly (?exchange_index=) — the breakdown is a snapshot that lags transfers (Kalshi docs). Live 12/11 4:42–5:42 PM: buys refused.
+    const shardCash = async () => { await pause(1100); return d(await L.k.call('GET', `/portfolio/balance?exchange_index=${idx}`), 'balance'); }; // balance reads: 1 per second on basic accounts
+    let have = await shardCash();
+    if (have < need) {
       const [src, sc] = Object.entries(b.shards).filter(([k]) => Number(k) !== idx).sort((x, y) => y[1] - x[1])[0] || [];
-      let short = r2(need - (b.shards[idx] || 0) + 0.10); if (sc > short) short = r2(Math.min(sc, Math.max(short, 3 * need))); // enough for a few buys: one transfer per window, not one per coin
-      if (src === undefined || sc < short) { ulog(u, 'skip', sig.ticker, 'cash on the wrong shard'); return; }
-      try { await L.k.call('POST', '/portfolio/intra_exchange_instance_transfer', { source: 'event_contract', destination: 'event_contract', amount: Math.ceil(short * 10000), source_exchange_shard: Number(src), destination_exchange_shard: idx, client_transfer_id: crypto.randomUUID() }); }
+      let amt = r2(need - have + 0.05); if (sc > amt) amt = r2(Math.min(sc, Math.max(amt, 3 * need))); // enough for a few buys: one transfer per window, not one per coin
+      if (src === undefined || !(sc >= amt)) { ulog(u, 'skip', sig.ticker, 'not enough cash in that exchange section', r2(have), 'need', r2(need)); return; }
+      try { await L.k.call('POST', '/portfolio/intra_exchange_instance_transfer', { source: 'event_contract', destination: 'event_contract', amount: Math.round(amt * 10000), source_exchange_shard: Number(src), destination_exchange_shard: idx, client_transfer_id: crypto.randomUUID() }); }
       catch (e) { ulog(u, 'skip', sig.ticker, 'shard transfer refused', hide(e)); if (/scope|forbidden|-> 403/.test(e.message) && !u.warnScope) { u.warnScope = 1; dirty(); await send(u.id, '⚠️ Some buys are skipped: your Kalshi key isn\'t allowed to move cash between Kalshi\'s exchange sections. In Kalshi, create a key with transfer permission (or full access) and send /link to replace it.'); } return; }
-      ulog(u, 'moved', money(short), 'to shard', idx);
+      for (let i = 0; i < 4 && have < need; i++) have = await shardCash(); // a transfer takes a moment to land
+      ulog(u, 'moved', money(amt), 'to shard', idx, 'now', r2(have));
+      if (have < need) { ulog(u, 'skip', sig.ticker, 'transfer not landed yet'); return; }
     }
     const why = blocked() || (S.off ? 'users off' : u.paused ? 'paused' : null); if (why) return;
     const body = { ticker: sig.ticker, side: sig.side === 'yes' ? 'bid' : 'ask', count: count.toFixed(2), price: (sig.side === 'yes' ? lim : 1 - lim).toFixed(4), time_in_force: 'immediate_or_cancel', self_trade_prevention_type: 'taker_at_cross', client_order_id: 'kusr-' + crypto.randomUUID(), exchange_index: idx };
     const t0 = Math.floor(now() / 1000) - 2; let r;
     try { r = await L.k.call('POST', '/portfolio/events/orders', body); }
     catch (e) {
-      if (/-> 4\d\d/.test(e.message) && !/-> 408/.test(e.message)) { ulog(u, 'order refused', sig.ticker, hide(e)); return; }
+      if (/-> 4\d\d/.test(e.message) && !/-> 408/.test(e.message)) { ulog(u, 'order refused', sig.ticker, hide(e), '| section', idx, 'had', r2(have), 'need', r2(need)); return; }
       ulog(u, 'order outcome unknown', sig.ticker, hide(e)); await pause(3000); // a timeout may still have filled: read the fills
       let fs = []; try { fs = ((await L.k.call('GET', `/portfolio/fills?ticker=${sig.ticker}&min_ts=${t0}`)).fills || []).filter(f => (f.ticker || f.market_ticker) === sig.ticker); } catch (e2) { return; }
       const n = fs.reduce((a, f) => a + cnt(f), 0); if (!(n > 0)) return;
