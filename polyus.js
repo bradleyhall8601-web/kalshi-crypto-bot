@@ -42,7 +42,7 @@ function bookOf(b) { // YES book: best bid/ask and the shares resting there
 }
 
 const GCACHE = new Map(); // shared by every Polymarket instance (the owner's and each user's): public gateway reads are answered once for all
-const GTTL = u => /\/book$/.test(u) ? 6000 : /\/settlement$/.test(u) ? 30e3 : /\/v1\/markets\?/.test(u) ? 20e3 : 0;
+const GTTL = u => /\/book$/.test(u) ? 20e3 : /\/settlement$/.test(u) ? 30e3 : /\/v1\/markets\?/.test(u) ? 20e3 : 0;
 function create({ req: req0, log = () => {}, say = async () => {}, cfg = () => ({}), money = x => '$' + x.toFixed(2), env = process.env, now = () => Date.now(), blocked = () => null }) {
   const sign = signer(env.POLY_US_KEY_ID, env.POLY_US_SECRET);
   const pause = ms => (env.BOT_TEST === '1' || ms <= 0) ? Promise.resolve() : new Promise(r => setTimeout(r, ms));
@@ -146,7 +146,11 @@ function create({ req: req0, log = () => {}, say = async () => {}, cfg = () => (
         let list = []; try { list = await markets(close); } catch (e) { err('markets', e); }
         if (!list.length) log('POLYUS no 15-min crypto markets found closing', new Date(close * 1000).toISOString());
         const bought = [];
-        for (const m of list) { if (state.done[m.slug]) continue; await pause(250); try { const p = await enter(m, close); if (p && p.slug) bought.push(p); } catch (e) { err(`entry ${m.slug}`, e); } }
+        const again = [];
+        for (const m of list) { if (state.done[m.slug]) continue; await pause(800); try { const p = await enter(m, close); if (p && p.slug) bought.push(p); } catch (e) { err(`entry ${m.slug}`, e); if (/-> 429/.test(e.message)) again.push(m); } }
+        for (const m of again) { // live 12/11 6–8 PM: the gateway's rate limit still cost ~1 coin a window — one more try a few seconds later, inside the buying seconds
+          await pause(5000); const left2 = close - Math.floor(now() / 1000); if (left2 < ENTRY_MIN) break;
+          delete state.done[m.slug]; try { const p = await enter(m, close); if (p && p.slug) bought.push(p); log('POLYUS retried after rate limit', m.slug, p && p.slug ? 'bought' : 'no buy'); } catch (e) { err(`entry retry ${m.slug}`, e); } }
         if (bought.length) await say(`🟣 POLYMARKET REAL BUY (12½-minute, same rule as Kalshi)\n${bought.map(x => `${x.up ? '⬆️' : '⬇️'} ${x.coin} 15-min · ${ctTime(x.c - WIN * 1000)} · ${x.n} ${x.up ? 'UP' : 'DOWN'} @ ${Math.round(x.px * 1000) / 10}¢ = ${money(x.cost)}`).join('\n')}`);
       }
     }
