@@ -39,11 +39,11 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
     'cpcxrp-xrp-updown-15m-x': { bids: [lv(0.995, 30)], offers: [lv(0.996, 30)] }, // over 99¢ → skip
   };
   const orders = [], settle = {}, said = [], logs = [];
-  let cash = 35, shortOk = true, dry = 0, book429 = 0, bbo429 = 0; const bbo = {};
+  let cash = 35, shortOk = true, dry = 0, book429 = 0, bbo429 = 0, all429 = 0; const bbo = {};
   const req = async (url, o = {}) => {
     if (url.includes('/v1/markets?')) return { markets: M };
     { const mb = url.match(/\/v1\/markets\/([^/]+)\/bbo$/); if (mb) { if (bbo429 > 0) { bbo429--; throw new Error(`GET ${url} -> 429: <!doctype html>`); } const bk = bbo[mb[1].replace(/-w\w+$/, '')] || books[mb[1].replace(/-w\w+$/, '')] || {}; const px = a => (a || []).map(x => Number(x.px.value)); return { marketData: { marketSlug: mb[1], bestBid: { value: String(px(bk.bids).length ? Math.max(...px(bk.bids)) : 0) }, bestAsk: { value: String(px(bk.offers).length ? Math.min(...px(bk.offers)) : 0) } } }; } }
-    let m = url.match(/\/v1\/markets\/([^/]+)\/book$/); if (m && o.fresh && book429 > 0) { book429--; throw new Error(`GET ${url} -> 429: <!doctype html>`); } if (m) return { marketData: { marketSlug: m[1], state: 'MARKET_STATE_OPEN', ...books[m[1].replace(/-w\w+$/, '')] } };
+    let m = url.match(/\/v1\/markets\/([^/]+)\/book$/); if (m && o.fresh && book429 > 0) { book429--; throw new Error(`GET ${url} -> 429: <!doctype html>`); } if (m && all429 > 0) { all429--; throw new Error(`GET ${url} -> 429: <!doctype html>`); } if (m) return { marketData: { marketSlug: m[1], state: 'MARKET_STATE_OPEN', ...books[m[1].replace(/-w\w+$/, '')] } };
     m = url.match(/\/v1\/markets\/([^/]+)\/settlement$/); if (m) { if (!(m[1] in settle)) throw new Error('GET -> 404: not settled'); return { slug: m[1], settlement: settle[m[1]] }; }
     if (url.endsWith('/v1/account/balances')) { ok.authSeen = o.headers && o.headers['X-PM-Signature']; return { balances: [{ currentBalance: cash, buyingPower: cash, currency: 'USD' }] }; }
     if (url.endsWith('/v2/orders')) { orders.push(o.body); if (o.body.side === 'ASK' && !shortOk) throw new Error('POST -> 400: insufficient position');
@@ -104,6 +104,21 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
     ok(orders.slice(o6).filter(o => /btc/.test(o.marketSlug)).length === 1 && logs.some(l => /no retry/.test(l)), 'no retry when the fresh price is more than 3¢ above the quote (98¢ vs 93¢)');
     dry = 1; bbo429 = 9; bbo['cpc-btc-updown-15m-x'] = null; const W4u = W4t + 900; T = (W4u + 900 - 150) * 1000; win(W4u); const o7 = orders.length; await S2.tick();
     ok(orders.slice(o7).filter(o => /btc/.test(o.marketSlug)).length === 2, 'if the best bid/offer read fails, the book is read instead and the retry still goes out'); bbo429 = 0; dry = 0; delete bbo['cpc-btc-updown-15m-x']; }
+  { // v43.13 live WebSocket feed: used when the REST book is rate-limited, and to price the retry
+    const fb = {}, wanted = []; const FK = { book: x => { const k = x.replace(/-w\w+$/, ''); return fb[k] ? { ...fb[k] } : null; }, healthy: () => true, want: x => wanted.push(...x) };
+    const H = polyus.create({ req, env, cfg: () => C, now: () => T, log: (...a) => logs.push(a.join(' ')), feed: FK }); shortOk = true; cash = 35;
+    const W5 = W4 + 900 * 20; win(W5); for (const k of Object.keys(books)) delete books[k]; for (const k of Object.keys(bbo)) delete bbo[k];
+    books['cpc-btc-updown-15m-x'] = { bids: [lv(0.96, 30)], offers: [lv(0.97, 30)] };
+    T = (W5 + 900 - 200) * 1000; await H.tick(); ok(wanted.some(x => /btc/.test(x)), 'subscribes to the window\'s markets a minute before buying');
+    fb['cpc-btc-updown-15m-x'] = { bid: 0.96, ask: 0.97, bidSize: 30, askSize: 30, state: 'MARKET_STATE_OPEN' };
+    all429 = 99; T = (W5 + 900 - 150) * 1000; const o8 = orders.length; await H.tick(); all429 = 0;
+    const b8 = orders.slice(o8).filter(o => /btc/.test(o.marketSlug));
+    ok(b8.length === 1 && b8[0].price.value === '0.980' && logs.some(l => /book from live feed/.test(l)), 'REST book rate-limited → buys from the live feed book instead of skipping the coin', JSON.stringify(b8.map(o => o.price.value)));
+    const W6 = W5 + 900; win(W6); dry = 1; books['cpc-btc-updown-15m-x'] = { bids: [lv(0.93, 30)], offers: [lv(0.94, 30)] }; fb['cpc-btc-updown-15m-x'] = { bid: 0.97, ask: 0.98, bidSize: 30, askSize: 30 }; T = (W6 + 900 - 150) * 1000; const o9 = orders.length; await H.tick();
+    ok(orders.slice(o9).filter(o => /btc/.test(o.marketSlug)).length === 1 && logs.some(l => /retry priced from live feed/.test(l)) && logs.some(l => /no retry/.test(l)), 'after an expiry the live feed prices the retry (98¢ now > 94¢ + 3¢ → no retry)');
+    const W7 = W6 + 900; win(W7); dry = 1; books['cpc-btc-updown-15m-x'] = { bids: [lv(0.96, 30)], offers: [lv(0.97, 30)] }; fb['cpc-btc-updown-15m-x'] = { bid: 0.99, ask: 0.5, bidSize: 30, askSize: 30 }; bbo['cpc-btc-updown-15m-x'] = { bids: [lv(0.96, 30)], offers: [lv(0.97, 30)] }; T = (W7 + 900 - 150) * 1000; const o10 = orders.length; const nl = logs.length; await H.tick();
+    ok(orders.slice(o10).filter(o => /btc/.test(o.marketSlug)).length === 2 && !logs.slice(nl).some(l => /from live feed/.test(l)), 'a nonsense feed book (bid above ask) is ignored; the REST price is used');
+    dry = 0; delete bbo['cpc-btc-updown-15m-x']; polyus.create({ req, env, feed: null }); }
   { const G = polyus.create({ req, env, cfg: () => C, now: () => T, log: (...a) => logs.push(a.join(' ')) }); shortOk = true; dry = 1; book429 = 9; bbo429 = 9;
     const W4b = W4 + 900; T = (W4b + 900 - 150) * 1000; win(W4b); for (const k of Object.keys(books)) delete books[k]; books['cpceth-eth-updown-15m-x'] = { bids: [lv(0.05, 30)], offers: [lv(0.06, 30)] }; await G.tick();
     ok(G.state.noShort === '', 'a 429 on the re-quote after an expired Down order does NOT switch Down favorites off for the day (live 12/12 1:57 AM CT: one 429 → Down skipped all day)'); dry = 0; book429 = 0; bbo429 = 0; }

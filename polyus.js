@@ -6,6 +6,7 @@
 // Up favorite = BID (buy YES) at the YES ask; Down favorite = ASK (sell YES, i.e. buy NO) at the YES bid — the NO price is 1 − YES bid.
 'use strict';
 const crypto = require('crypto');
+const pmws = require('./pmws');
 
 const API = 'https://api.polymarket.us', GW = 'https://gateway.polymarket.us';
 const WIN = 900, ENTRY_MAX = 155, ENTRY_MIN = 105, THETA = 0.0695; // API traders' taker coefficient (docs fee table)
@@ -41,12 +42,16 @@ function bookOf(b) { // YES book: best bid/ask and the shares resting there
   return { bid, ask, bidSize: bids.filter(x => x.p === bid).reduce((s, x) => s + x.s, 0), askSize: asks.filter(x => x.p === ask).reduce((s, x) => s + x.s, 0), state: d.state };
 }
 
+let FEED = null; // live WebSocket books (pmws.js), started by the owner's instance, read by every instance
+const sane = b => b && b.bid > 0 && b.ask > 0 && b.bid < b.ask && b.ask - b.bid <= 0.1 && (!b.state || b.state === 'MARKET_STATE_OPEN') ? b : null;
 const GCACHE = new Map(); // shared by every Polymarket instance (the owner's and each user's): public gateway reads are answered once for all
 const GTTL = u => /\/book$/.test(u) ? 20e3 : /\/settlement$/.test(u) ? 30e3 : /\/v1\/markets\?/.test(u) ? 20e3 : 0;
-function create({ req: req0, log = () => {}, say = async () => {}, cfg = () => ({}), money = x => '$' + x.toFixed(2), env = process.env, now = () => Date.now(), blocked = () => null }) {
+function create({ req: req0, log = () => {}, say = async () => {}, cfg = () => ({}), money = x => '$' + x.toFixed(2), env = process.env, now = () => Date.now(), blocked = () => null, startFeed = false, feed = undefined }) {
   const sign = signer(env.POLY_US_KEY_ID, env.POLY_US_SECRET);
+  if (feed !== undefined) FEED = feed; else if (startFeed && sign && env.BOT_TEST !== '1' && !FEED) { FEED = pmws.createFeed({ sign, log }); FEED.start(); }
+  const fbook = slug => FEED ? sane(FEED.book(slug)) : null;
   const pause = ms => (env.BOT_TEST === '1' || ms <= 0) ? Promise.resolve() : new Promise(r => setTimeout(r, ms));
-  const req1 = async (url, o, tries = 0) => { try { return await req0(url, o); } catch (e) { if (/-> 429/.test(e.message) && tries < 3 && !(o && o.method === 'POST')) { await pause(1500 * (tries + 1)); return req1(url, o, tries + 1); } throw e; } }; // live 12/11 2–3 PM: 700 ms steps still lost one coin a window to 429
+  const req1 = async (url, o, tries = 0) => { try { return await req0(url, o); } catch (e) { if (/-> 429/.test(e.message) && tries < 3 && !(o && (o.method === 'POST' || o.noRetry))) { await pause(1500 * (tries + 1)); return req1(url, o, tries + 1); } throw e; } }; // live 12/11 2–3 PM: 700 ms steps still lost one coin a window to 429
   const req = (url, o) => { const ttl = !(o && o.method && o.method !== 'GET') && !(o && o.fresh) && url.startsWith(GW) && env.BOT_TEST !== '1' ? GTTL(url) : 0; if (!ttl) return req1(url, o);
     const c = GCACHE.get(url); if (c && Date.now() - c.at < ttl) return c.p;
     const p = req1(url, o); GCACHE.set(url, { at: Date.now(), p }); p.catch(() => { if (GCACHE.get(url) && GCACHE.get(url).p === p) GCACHE.delete(url); });
@@ -72,7 +77,8 @@ function create({ req: req0, log = () => {}, say = async () => {}, cfg = () => (
   async function enter(m, close) {
     const C = cfg(), lo = Number(C.LATE_MIN) || 0.9, hi = Number(C.LATE_MAX) || 0.99, maxN = (C.LATE_MAXN | 0) || 2, slug = m.slug, coin = String(m.question).split(' ')[0].toUpperCase();
     state.done[slug] = now();
-    const B = bookOf(await req(`${GW}/v1/markets/${slug}/book`));
+    let B; try { B = bookOf(await req(`${GW}/v1/markets/${slug}/book`, fbook(slug) ? { noRetry: true } : undefined)); const F = fbook(slug); if (F && (Math.abs(F.ask - B.ask) >= 0.02 || Math.abs(F.bid - B.bid) >= 0.02)) log('POLYUS FEED vs REST', slug, 'feed', F.bid, F.ask, 'rest', B.bid, B.ask); }
+    catch (e) { const F = /-> 429/.test(e.message) && fbook(slug); if (!F) throw e; B = F; log('POLYUS book from live feed (REST rate-limited)', slug, F.bid, F.ask); } // live 12/12: ~1 coin an hour lost to 429 on this read
     if (B.state && B.state !== 'MARKET_STATE_OPEN') return log('POLYUS skip', slug, B.state);
     const midY = (B.bid && B.ask) ? (B.bid + B.ask) / 2 : (B.ask || B.bid); if (!midY) return log('POLYUS skip', slug, 'empty book');
     const up = midY >= 0.5;
@@ -100,8 +106,8 @@ function create({ req: req0, log = () => {}, say = async () => {}, cfg = () => (
         // live 12/12: ~half of real orders expired, and the instant re-read returned the same (stale) price, so the retry expired too
         // (e.g. 11:00 AM ETH Down quoted 97¢ while Kalshi traded the same move at 99¢). Wait for the gateway to refresh, read the light
         // best-bid/offer endpoint (a separate read from the book), and fall back to the book only if that read fails.
-        await pause(1500);
-        let B2; try { const q = await req(`${GW}/v1/markets/${slug}/bbo`, { fresh: true }), d2 = (q && (q.marketData || q)) || {}; B2 = { bid: num(d2.bestBid) || 0, ask: num(d2.bestAsk) || 0 }; if (!(B2.bid > 0 || B2.ask > 0)) throw new Error('empty bbo'); }
+        const F2 = (await pause(FEED && FEED.healthy() ? 700 : 1500), fbook(slug));
+        let B2; if (F2) { B2 = F2; log('POLYUS retry priced from live feed', slug, F2.bid, F2.ask); } else try { const q = await req(`${GW}/v1/markets/${slug}/bbo`, { fresh: true }), d2 = (q && (q.marketData || q)) || {}; B2 = { bid: num(d2.bestBid) || 0, ask: num(d2.bestAsk) || 0 }; if (!(B2.bid > 0 || B2.ask > 0)) throw new Error('empty bbo'); }
         catch (e2) { B2 = bookOf(await req(`${GW}/v1/markets/${slug}/book`, { fresh: true })); }
         const y2 = up ? B2.ask : B2.bid, p2 = up ? y2 : r4(1 - y2), m2 = (B2.bid && B2.ask) ? (B2.bid + B2.ask) / 2 : (up ? 1 : 0);
         if (y2 > 0 && (m2 >= 0.5) === up && p2 <= Math.min(hi, px + 0.03) && p2 >= lo && open + n * Math.min(hi, r4(px + 0.03)) + fee(n, p2) <= 0.6 * money0) { const capP = Math.min(hi, r4(px + 0.03)); res = await place(up ? r4(capP - 0.01) : r4(1 - capP + 0.01), n); } // retry limit = the approved ceiling (quote +3¢, never past latemax); the fill is still at the best price resting (live 12/12 11:42: Down 92¢ re-priced 1¢ up, still expired)
@@ -145,6 +151,7 @@ function create({ req: req0, log = () => {}, say = async () => {}, cfg = () => (
   async function tick() {
     if (!on()) return;
     const t = Math.floor(now() / 1000), start = Math.floor(t / WIN) * WIN, close = start + WIN, left = close - t;
+    if (FEED && left <= ENTRY_MAX + 60 && left > ENTRY_MIN && !state.done[`f${start}`]) { state.done[`f${start}`] = now(); try { FEED.want((await markets(close)).map(m => m.slug)); } catch (e) { err('feed markets', e); } } // subscribe a minute before buying
     if (left <= ENTRY_MAX && left >= ENTRY_MIN && !state.done[`w${start}`]) {
       state.done[`w${start}`] = now();
       if (state.day.stopped && state.day.k === ctDay(now())) log('POLYUS skip window — day stop');
@@ -185,4 +192,4 @@ function secretShape(secretB64) { // length facts + whether a 64-byte secret's s
   if (raw.length >= 64) { try { const k = crypto.createPrivateKey({ key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), raw.subarray(0, 32)]), format: 'der', type: 'pkcs8' }); pubOk = crypto.createPublicKey(k).export({ format: 'der', type: 'spki' }).subarray(12).equals(raw.subarray(32, 64)) ? 'yes' : 'NO — the secret was changed or mis-copied'; } catch (e) { pubOk = 'error'; } }
   return `secret ${sec.length} chars → ${raw.length} bytes; halves match: ${pubOk}`;
 }
-module.exports = { create, signer, keyProblem, secretShape, bookOf, fee };
+module.exports = { create, signer, keyProblem, secretShape, bookOf, fee, feedState: () => FEED && FEED.state };
