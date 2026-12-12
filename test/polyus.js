@@ -110,14 +110,18 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
     const W5 = W4 + 900 * 20; win(W5); for (const k of Object.keys(books)) delete books[k]; for (const k of Object.keys(bbo)) delete bbo[k];
     books['cpc-btc-updown-15m-x'] = { bids: [lv(0.96, 30)], offers: [lv(0.97, 30)] };
     T = (W5 + 900 - 200) * 1000; await H.tick(); ok(wanted.some(x => /btc/.test(x)), 'subscribes to the window\'s markets a minute before buying');
-    fb['cpc-btc-updown-15m-x'] = { bid: 0.96, ask: 0.97, bidSize: 30, askSize: 30, state: 'MARKET_STATE_OPEN' };
+    books['cpc-btc-updown-15m-x'] = { bids: [lv(0.93, 30)], offers: [lv(0.94, 30)] }; fb['cpc-btc-updown-15m-x'] = { bid: 0.96, ask: 0.97, bidSize: 30, askSize: 30, state: 'MARKET_STATE_OPEN' };
     all429 = 99; T = (W5 + 900 - 150) * 1000; const o8 = orders.length; await H.tick(); all429 = 0;
     const b8 = orders.slice(o8).filter(o => /btc/.test(o.marketSlug));
-    ok(b8.length === 1 && b8[0].price.value === '0.980' && logs.some(l => /book from live feed/.test(l)), 'REST book rate-limited → buys from the live feed book instead of skipping the coin', JSON.stringify(b8.map(o => o.price.value)));
-    const W6 = W5 + 900; win(W6); dry = 1; books['cpc-btc-updown-15m-x'] = { bids: [lv(0.93, 30)], offers: [lv(0.94, 30)] }; fb['cpc-btc-updown-15m-x'] = { bid: 0.97, ask: 0.98, bidSize: 30, askSize: 30 }; T = (W6 + 900 - 150) * 1000; const o9 = orders.length; await H.tick();
+    ok(b8.length === 1 && b8[0].price.value === '0.980' && b8[0].quantity === '2', 'the live feed is the primary book (feed 97¢ while REST lags at 94¢ and is even rate-limited) → BID 2 at 98¢', JSON.stringify(b8.map(o => [o.price.value, o.quantity])));
+    const W6 = W5 + 900; win(W6); dry = 1; fb['cpc-btc-updown-15m-x'] = { bid: 0.93, ask: 0.94, bidSize: 30, askSize: 30 }; T = (W6 + 900 - 150) * 1000; const o9 = orders.length;
+    const realBook = FK.book; FK.book = x => { const r = realBook(x); if (r && orders.length > o9) { r.bid = 0.97; r.ask = 0.98; } return r; }; await H.tick(); FK.book = realBook;
     ok(orders.slice(o9).filter(o => /btc/.test(o.marketSlug)).length === 1 && logs.some(l => /retry priced from live feed/.test(l)) && logs.some(l => /no retry/.test(l)), 'after an expiry the live feed prices the retry (98¢ now > 94¢ + 3¢ → no retry)');
-    const W7 = W6 + 900; win(W7); dry = 1; books['cpc-btc-updown-15m-x'] = { bids: [lv(0.96, 30)], offers: [lv(0.97, 30)] }; fb['cpc-btc-updown-15m-x'] = { bid: 0.99, ask: 0.5, bidSize: 30, askSize: 30 }; bbo['cpc-btc-updown-15m-x'] = { bids: [lv(0.96, 30)], offers: [lv(0.97, 30)] }; T = (W7 + 900 - 150) * 1000; const o10 = orders.length; const nl = logs.length; await H.tick();
-    ok(orders.slice(o10).filter(o => /btc/.test(o.marketSlug)).length === 2 && !logs.slice(nl).some(l => /from live feed/.test(l)), 'a nonsense feed book (bid above ask) is ignored; the REST price is used');
+    const W7 = W6 + 900; win(W7); dry = 0; books['cpc-btc-updown-15m-x'] = { bids: [lv(0.96, 30)], offers: [lv(0.97, 30)] }; fb['cpc-btc-updown-15m-x'] = { bid: 0.99, ask: 0.5, bidSize: 30, askSize: 30 }; T = (W7 + 900 - 150) * 1000; const o10 = orders.length; await H.tick();
+    const b10 = orders.slice(o10).filter(o => /btc/.test(o.marketSlug));
+    ok(b10.length === 1 && b10[0].price.value === '0.980' && logs.some(l => /POLYUS ORDER rest cpc-btc/.test(l)), 'a nonsense feed book (bid above ask) is ignored; the REST book is used', JSON.stringify(b10.map(o => o.price.value)));
+    const W8 = W7 + 900; win(W8); delete fb['cpc-btc-updown-15m-x']; T = (W8 + 900 - 150) * 1000; const o11 = orders.length; await H.tick();
+    ok(orders.slice(o11).filter(o => /btc/.test(o.marketSlug)).length === 1, 'a market the feed has no book for is bought from the REST book');
     dry = 0; delete bbo['cpc-btc-updown-15m-x']; polyus.create({ req, env, feed: null }); }
   { const G = polyus.create({ req, env, cfg: () => C, now: () => T, log: (...a) => logs.push(a.join(' ')) }); shortOk = true; dry = 1; book429 = 9; bbo429 = 9;
     const W4b = W4 + 900; T = (W4b + 900 - 150) * 1000; win(W4b); for (const k of Object.keys(books)) delete books[k]; books['cpceth-eth-updown-15m-x'] = { bids: [lv(0.05, 30)], offers: [lv(0.06, 30)] }; await G.tick();

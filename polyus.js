@@ -45,7 +45,7 @@ function bookOf(b) { // YES book: best bid/ask and the shares resting there
 let FEED = null; // live WebSocket books (pmws.js), started by the owner's instance, read by every instance
 const sane = b => b && b.bid > 0 && b.ask > 0 && b.bid < b.ask && b.ask - b.bid <= 0.1 && (!b.state || b.state === 'MARKET_STATE_OPEN') ? b : null;
 const GCACHE = new Map(); // shared by every Polymarket instance (the owner's and each user's): public gateway reads are answered once for all
-const GTTL = u => /\/book$/.test(u) ? 20e3 : /\/settlement$/.test(u) ? 30e3 : /\/v1\/markets\?/.test(u) ? 20e3 : 0;
+const GTTL = u => /\/book$/.test(u) ? 5e3 : /\/settlement$/.test(u) ? 30e3 : /\/v1\/markets\?/.test(u) ? 20e3 : 0;
 function create({ req: req0, log = () => {}, say = async () => {}, cfg = () => ({}), money = x => '$' + x.toFixed(2), env = process.env, now = () => Date.now(), blocked = () => null, startFeed = false, feed = undefined }) {
   const sign = signer(env.POLY_US_KEY_ID, env.POLY_US_SECRET);
   if (feed !== undefined) FEED = feed; else if (startFeed && sign && env.BOT_TEST !== '1' && !FEED) { FEED = pmws.createFeed({ sign, log }); FEED.start(); }
@@ -77,8 +77,10 @@ function create({ req: req0, log = () => {}, say = async () => {}, cfg = () => (
   async function enter(m, close) {
     const C = cfg(), lo = Number(C.LATE_MIN) || 0.9, hi = Number(C.LATE_MAX) || 0.99, maxN = (C.LATE_MAXN | 0) || 2, slug = m.slug, coin = String(m.question).split(' ')[0].toUpperCase();
     state.done[slug] = now();
-    let B; try { B = bookOf(await req(`${GW}/v1/markets/${slug}/book`, fbook(slug) ? { noRetry: true } : undefined)); const F = fbook(slug); if (F && (Math.abs(F.ask - B.ask) >= 0.02 || Math.abs(F.bid - B.bid) >= 0.02)) log('POLYUS FEED vs REST', slug, 'feed', F.bid, F.ask, 'rest', B.bid, B.ask); }
-    catch (e) { const F = /-> 429/.test(e.message) && fbook(slug); if (!F) throw e; B = F; log('POLYUS book from live feed (REST rate-limited)', slug, F.bid, F.ask); } // live 12/12: ~1 coin an hour lost to 429 on this read
+    // v43.14: live 12/12 4:27 PM the REST book (and its 20 s shared cache) showed SOL 93/94¢ while the live feed showed 96/98¢ — the IOC at
+    // the REST price expired and the feed's price was right. So the live feed is the primary book; REST only when the feed has nothing.
+    let B = fbook(slug), src = 'feed';
+    if (!B) { src = 'rest'; B = bookOf(await req(`${GW}/v1/markets/${slug}/book`)); }
     if (B.state && B.state !== 'MARKET_STATE_OPEN') return log('POLYUS skip', slug, B.state);
     const midY = (B.bid && B.ask) ? (B.bid + B.ask) / 2 : (B.ask || B.bid); if (!midY) return log('POLYUS skip', slug, 'empty book');
     const up = midY >= 0.5;
@@ -98,7 +100,7 @@ function create({ req: req0, log = () => {}, say = async () => {}, cfg = () => (
       const body = { marketSlug: slug, side: up ? 'BID' : 'ASK', price: { value: lim.toFixed(3), currency: 'USD' }, quantity: String(q), time_in_force: 'TIME_IN_FORCE_IMMEDIATE_OR_CANCEL' };
       const r = await auth('POST', '/v2/orders', body); const ex = (r.executions || []).filter(x => x.order); const o = ex.length ? ex[ex.length - 1].order : {};
       const filled = Number(o.cumQuantity) || (r.executions || []).reduce((s2, x) => s2 + (Number(x.lastShares) || 0), 0);
-      log('POLYUS ORDER', slug, body.side, q, 'limit', lim, '->', JSON.stringify({ id: r.id, filled, avg: num(o.avgPx), state: o.state, pending: r.pending }));
+      log('POLYUS ORDER', src, slug, body.side, q, 'limit', lim, '->', JSON.stringify({ id: r.id, filled, avg: num(o.avgPx), state: o.state, pending: r.pending }));
       return { r, o, filled, lim }; };
     let res;
     try { res = await place(yesPx, n);
