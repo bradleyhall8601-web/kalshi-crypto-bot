@@ -123,6 +123,18 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
   await US.signal({ ticker: 'KXETH15M-E', ev: 'KXETH15M-E', side: 'yes', px: 0.97, c: T + 150e3 }); await US.idle(); await US.save(true);
   ok(X.orders.length === n6 && DB.get('users') === before, 'a copy standing down neither trades nor saves'); BLOCK = null;
 
+  console.log('\n7b. Owner sets one user\'s own limits');
+  ok(/^Use: \/setuser/.test(await US.admin('/setuser', '/setuser 5551234 floor 80')), 'a floor under 90¢ is refused');
+  ok(/floor 95¢ · max 2 contracts · day stop 50%/.test(await US.admin('/setuser', '/setuser 5551234 floor 95')) && /limits were updated/.test(last('5551234').text), '/setuser floor 95 → the user is told');
+  { const n = X.orders.length; X.cash = 5000; await US.signal({ ticker: 'KXSOL15M-H', ev: 'KXSOL15M-H', side: 'yes', px: 0.93, c: T + 150e3 }); await US.idle(); ok(X.orders.length === n, 'their floor 95¢ → a 93¢ favorite is skipped for them'); }
+  await US.admin('/setuser', '/setuser 5551234 max 1');
+  { const n = X.orders.length; await US.signal({ ticker: 'KXETH15M-H', ev: 'KXETH15M-H', side: 'yes', px: 0.97, c: T + 150e3 }); await US.idle(); ok(X.orders.length === n + 1 && X.orders[n].count === '1.00', 'max 1 → 1 contract even at 97¢ with $50'); }
+  ok(/day stop 25%/.test(await US.admin('/setuser', '/setuser 5551234 stop 25')), 'stop 25 → a day stop at a quarter of the day\'s start');
+  ok(/floor 95¢ · max 1 contract · day stop 25%/.test(await US.admin('/users', '/users')), '/users shows each person\'s limits');
+  await US.onMessage(msg('5551234', '/status')); ok(/⚙️ floor 95¢ · max 1 contract · day stop 25%/.test(last('5551234').text), 'the user sees their limits in /status (read only)');
+  await US.onMessage(msg('5551234', '/setuser 5551234 floor 90')); ok(/^Commands/.test(last('5551234').text) && US.U['5551234'].cfg.min === 0.95, 'a user cannot change their own limits');
+  ok(/floor 90¢ · max 2 contracts · day stop 50%/.test(await US.admin('/setuser', '/setuser 5551234 reset')), 'reset → back to the owner\'s rule');
+
   console.log('\n8. Restart: users come back from the hand-over');
   const hand = US.handBlob(); US = mk(); await US.load(hand);
   ok(US.U['5551234'] && US.U['5551234'].status === 'active' && US.U['5551234'].K.all.n >= 4, 'the new copy has the user, their keys and record');

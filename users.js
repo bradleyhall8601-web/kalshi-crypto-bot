@@ -35,6 +35,13 @@ function create(o) {
     log(`TG→USER ${id}`, r && r.ok ? 'sent' : 'NOT SENT ' + String(r && r.error || '').slice(0, 80), '|', String(text).split('\n')[0].slice(0, 60)); return r; }; // checks can see each user got their messages
   const sgn = v => `${v >= 0 ? '+' : '−'}${money(Math.abs(v))}`;
 
+  // ---------- per-user limits (owner sets with /setuser; users can't change them) ----------
+  const uc = u => u.cfg || {};
+  const uMin = u => Math.max(cfg().LATE_MIN || 0.9, uc(u).min || 0); // never looser than the owner's floor
+  const uMaxN = u => Math.min((cfg().LATE_MAXN | 0) || 2, uc(u).maxn || 2);
+  const uStop = u => uc(u).stop || 0.5;
+  const uDesc = u => `floor ${Math.round(uMin(u) * 100)}¢ · max ${uMaxN(u)} contract${uMaxN(u) > 1 ? 's' : ''} · day stop ${Math.round(uStop(u) * 100)}%`;
+
   // ---------- encryption ----------
   function enc(obj) { const iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', KEY, iv); const ct = Buffer.concat([c.update(JSON.stringify(obj)), c.final()]); return { iv: iv.toString('base64'), tag: c.getAuthTag().toString('base64'), ct: ct.toString('base64') }; }
   function dec(e) { const c = crypto.createDecipheriv('aes-256-gcm', KEY, Buffer.from(e.iv, 'base64')); c.setAuthTag(Buffer.from(e.tag, 'base64')); return JSON.parse(Buffer.concat([c.update(Buffer.from(e.ct, 'base64')), c.final()]).toString()); }
@@ -52,7 +59,7 @@ function create(o) {
   async function kBalance(K) { const b = await K.call('GET', '/portfolio/balance'); const shards = {}; for (const x of b.balance_breakdown || []) shards[x.exchange_index] = Number(x.balance) || 0; return { cash: d(b, 'balance'), shards }; }
 
   function pmFor(u, creds) {
-    return polyus.create({ req, log: (...a) => ulog(u, ...a), say: t => send(u.id, t), cfg, money, env: { POLY_US_KEY_ID: creds.pid, POLY_US_SECRET: creds.psec, BOT_TEST: test ? '1' : '' }, now, blocked: () => blocked() || (S.off ? 'users are switched off' : u.paused ? 'paused' : u.status !== 'active' ? 'not active' : null) });
+    return polyus.create({ req, log: (...a) => ulog(u, ...a), say: t => send(u.id, t), cfg: () => ({ ...cfg(), LATE_MIN: uMin(u), LATE_MAXN: uMaxN(u) }), money, env: { POLY_US_KEY_ID: creds.pid, POLY_US_SECRET: creds.psec, BOT_TEST: test ? '1' : '' }, now, blocked: () => blocked() || (S.off ? 'users are switched off' : u.paused ? 'paused' : u.status !== 'active' ? 'not active' : null) });
   }
   function unlock(u) { // decrypt this user's keys into memory
     delete live[u.id]; if (!u.enc) return null;
@@ -134,7 +141,7 @@ function create(o) {
     const b = await kBalance(L.k); kRoll(u, b.cash);
     const open = K.pos.reduce((a, p) => a + p.cost, 0), money0 = b.cash + open;
     let count = Math.max(1, Math.floor(money0 / (C.LATE_PER || 15)));
-    if (sig.px < 0.95) count = 1; if ((C.LATE_MAXN | 0) > 0) count = Math.min(count, C.LATE_MAXN | 0);
+    if (sig.px < 0.95) count = 1; count = Math.min(count, uMaxN(u));
     const room = Math.min((C.MAX_OPEN_PCT || 0.6) * money0 - open, b.cash - 0.05); // 5¢ spare: live 12/11 3:42 PM Kalshi refused a buy that fit to the cent (insufficient_balance)
     while (count > 0 && count * lim + feeTotal(count, lim) > room) count--;
     if (count < 1) { ulog(u, 'skip', sig.ticker, 'no room', r2(room), 'cash', b.cash); return; }
@@ -180,6 +187,7 @@ function create(o) {
     const C = cfg(); if (!(sig.px >= C.LATE_MIN && sig.px <= C.LATE_MAX)) return;
     for (const u of Object.values(U)) {
       if (u.status !== 'active' || u.paused || !live[u.id] || !live[u.id].k) continue;
+      if (sig.px < uMin(u)) { ulog(u, 'skip', sig.ticker, 'under their floor', sig.px); continue; }
       try { const p = await kBuy(u, sig); if (p) (u.buf = u.buf || []).push(p); } catch (e) { ulog(u, 'buy failed', sig.ticker, hide(e)); }
     }
   }
@@ -201,7 +209,7 @@ function create(o) {
     }
     if (!out.length) return; dirty();
     const D = K.day;
-    let stop = ''; if (!D.stopped && D.start > 0 && D.sum <= -0.5 * D.start) { D.stopped = true; stop = `\n🛑 Day stop: down ${money(-D.sum)} today (half the day's start). No more buys until midnight CT.`; }
+    let stop = ''; if (!D.stopped && D.start > 0 && D.sum <= -uStop(u) * D.start) { D.stopped = true; stop = `\n🛑 Day stop: down ${money(-D.sum)} today (${Math.round(uStop(u) * 100)}% of the day's start). No more buys until midnight CT.`; }
     await send(u.id, `🧾 RESULTS\n${out.map(x => `${x.won ? '✅' : '❌'} ${label(x.t).replace(/ ≥ \$[\d,.]+/, '')} ${x.side.toUpperCase()} @ ${cents(x.px)} ${sgn(x.pl)}`).join('\n')}\n📊 Today ${D.w}W·${D.n - D.w}L ${sgn(D.sum)} · all ${K.all.n} bets ${sgn(K.all.sum)}${stop}`);
     ulog(u, 'RESULTS', out.length, 'today', D.n, D.sum);
   }
@@ -221,7 +229,7 @@ function create(o) {
   // ---------- Telegram ----------
   const HELP = 'Commands\n/status – your money and results\n/pause – stop buying\n/resume – start again\n/link – link or update your Kalshi / Polymarket keys\n/help – this list';
   async function status(u) {
-    const L = live[u.id] || {}, K = u.K || { all: rec(), pos: [] }, D = K.day && K.day.k === ctDay(now()) ? K.day : rec(), lines = [`📊 Your bot — ${u.paused ? '⏸ PAUSED' : S.off ? '⏸ off (owner)' : '▶️ running'}`];
+    const L = live[u.id] || {}, K = u.K || { all: rec(), pos: [] }, D = K.day && K.day.k === ctDay(now()) ? K.day : rec(), lines = [`📊 Your bot — ${u.paused ? '⏸ PAUSED' : S.off ? '⏸ off (owner)' : '▶️ running'}\n⚙️ ${uDesc(u)}`];
     if (L.k) { let c = '…'; try { c = money((await kBalance(L.k)).cash); } catch (e) { c = 'can\'t reach Kalshi'; }
       lines.push(`\nKALSHI · cash ${c}${K.pos.length ? ` · ${K.pos.length} open` : ''}\n📅 Today ${D.n} · ${D.w}W·${D.n - D.w}L · ${sgn(D.sum)}${K.day && K.day.stopped && K.day.k === ctDay(now()) ? ' · 🛑 day stop' : ''}\n📈 All ${K.all.n} · ${K.all.w}W·${K.all.n - K.all.w}L · ${sgn(K.all.sum)}`); }
     else if (!(u.has && u.has.k)) lines.push('\nKalshi: not linked (/link)');
@@ -259,11 +267,22 @@ function create(o) {
       if (cmd === '/removeuser') { u.status = 'removed'; delete u.enc; delete u.tok; delete live[u.id]; u.has = {}; await save(true); await send(u.id, 'Your access to the bot has ended. Your keys were deleted from the bot — you can also delete them in your Kalshi/Polymarket account.'); return `🗑 ${u.name || u.id} removed; their keys were deleted.`; }
       u.paused = cmd === '/pauseuser'; await save(true); return `${u.paused ? '⏸' : '▶️'} ${u.name || u.id} ${u.paused ? 'paused' : 'resumed'}.`;
     }
+    if (cmd === '/setuser') { // per-user limits, owner only: floor 90–99¢, max 1–2 contracts, day stop 10–50%
+      const u = U[a[1]]; if (!u || u.status === 'removed') return `No user ${a[1] || ''}. /users lists them.`;
+      const k = String(a[2] || '').toLowerCase(), v = Number(a[3]); u.cfg = { ...(u.cfg || {}) };
+      if (k === 'reset') u.cfg = {};
+      else if (k === 'floor' && v >= 90 && v <= 99) u.cfg.min = v / 100;
+      else if (k === 'max' && (v === 1 || v === 2)) u.cfg.maxn = v;
+      else if (k === 'stop' && v >= 10 && v <= 50) u.cfg.stop = v / 100;
+      else return 'Use: /setuser <id> floor 90–99 · /setuser <id> max 1 or 2 · /setuser <id> stop 10–50 (% of the day\'s start) · /setuser <id> reset';
+      dirty(); await save(true); await send(u.id, `⚙️ Your bot's limits were updated by the owner: ${uDesc(u)}.`);
+      return `⚙️ ${u.name || u.id}: ${uDesc(u)}`;
+    }
     if (cmd === '/usersoff' || cmd === '/userson') { S.off = cmd === '/usersoff'; dirty(); await save(true); return S.off ? '⏸ All users paused (your own trading is unchanged). /userson to resume.' : '▶️ Users trading again.'; }
     if (cmd === '/users') {
       const xs = Object.values(U).filter(u => u.status !== 'removed'); if (!xs.length) return '👥 No users yet. When someone messages the bot you get an access request with an /adduser command.';
       return `👥 USERS${S.off ? ' (⏸ all off)' : ''}\n` + xs.map(u => { const K = u.K || { all: rec() }, D = K.day && K.day.k === ctDay(now()) ? K.day : rec(), P = live[u.id] && live[u.id].pm ? live[u.id].pm.state.all : null;
-        return `${u.status === 'active' ? (u.paused ? '⏸' : '🟢') : '⏳'} ${u.name || '—'} (${u.id}) · ${u.status}${u.has && u.has.k ? ' · Kalshi' : ''}${u.has && u.has.p ? ' · Poly' : ''}\n   Kalshi today ${D.w}W·${D.n - D.w}L ${sgn(D.sum)} · all ${K.all.n} ${sgn(K.all.sum)}${P ? ` · Poly all ${P.n} ${sgn(P.sum)}` : ''}`; }).join('\n') + '\n/adduser <id> [name] · /pauseuser <id> · /resumeuser <id> · /removeuser <id> · /usersoff · /userson';
+        return `${u.status === 'active' ? (u.paused ? '⏸' : '🟢') : '⏳'} ${u.name || '—'} (${u.id}) · ${u.status}${u.has && u.has.k ? ' · Kalshi' : ''}${u.has && u.has.p ? ' · Poly' : ''}\n   ${uDesc(u)}\n   Kalshi today ${D.w}W·${D.n - D.w}L ${sgn(D.sum)} · all ${K.all.n} ${sgn(K.all.sum)}${P ? ` · Poly all ${P.n} ${sgn(P.sum)}` : ''}`; }).join('\n') + '\n/setuser <id> floor 95 | max 1 | stop 25 | reset · /adduser <id> [name] · /pauseuser <id> · /resumeuser <id> · /removeuser <id> · /usersoff · /userson';
     }
     return null;
   }
