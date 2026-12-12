@@ -134,6 +134,10 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
   await US.onMessage(msg('5551234', '/status')); ok(/⚙️ floor 95¢ · max 1 contract · day stop 25%/.test(last('5551234').text), 'the user sees their limits in /status (read only)');
   await US.onMessage(msg('5551234', '/setuser 5551234 floor 90')); ok(/^Commands/.test(last('5551234').text) && US.U['5551234'].cfg.min === 0.95, 'a user cannot change their own limits');
   ok(/floor 90¢ · max 2 contracts · day stop 50%/.test(await US.admin('/setuser', '/setuser 5551234 reset')), 'reset → back to the owner\'s rule');
+  { const K = US.U['5551234'].K; K.day.stopped = true; K.day.sum = -2; K.day.start = 4;
+    ok(/day stop lifted/.test(await US.admin('/resetstop', '/resetstop 5551234')) && !K.day.stopped && K.day.off === -2 && /lifted your day stop/.test(last('5551234').text), '/resetstop lifts a user\'s day stop and tells them');
+    const n = X.orders.length; await US.signal({ ticker: 'KXBTC15M-R', ev: 'KXBTC15M-R', side: 'yes', px: 0.97, c: T + 150e3 }); await US.idle(); ok(X.orders.length === n + 1, 'buys resume right after');
+    K.pos = [{ t: 'KXDOGE15M-R', ev: 'KXDOGE15M-R', side: 'yes', px: 0.95, n: 1, cost: 0.96, c: T - 70e3 }]; X.result['KXDOGE15M-R'] = 'yes'; await US.tick(); ok(!K.day.stopped, 'the old loss does not trip the stop again'); }
 
   console.log('\n8. Restart: users come back from the hand-over');
   const hand = US.handBlob(); US = mk(); await US.load(hand);

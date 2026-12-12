@@ -209,7 +209,7 @@ function create(o) {
     }
     if (!out.length) return; dirty();
     const D = K.day;
-    let stop = ''; if (!D.stopped && D.start > 0 && D.sum <= -uStop(u) * D.start) { D.stopped = true; stop = `\n🛑 Day stop: down ${money(-D.sum)} today (${Math.round(uStop(u) * 100)}% of the day's start). No more buys until midnight CT.`; }
+    let stop = ''; if (!D.stopped && D.start > 0 && (D.sum - (D.off || 0)) <= -uStop(u) * D.start) { D.stopped = true; stop = `\n🛑 Day stop: down ${money(-D.sum)} today (${Math.round(uStop(u) * 100)}% of the day's start). No more buys until midnight CT.`; }
     await send(u.id, `🧾 RESULTS\n${out.map(x => `${x.won ? '✅' : '❌'} ${label(x.t).replace(/ ≥ \$[\d,.]+/, '')} ${x.side.toUpperCase()} @ ${cents(x.px)} ${sgn(x.pl)}`).join('\n')}\n📊 Today ${D.w}W·${D.n - D.w}L ${sgn(D.sum)} · all ${K.all.n} bets ${sgn(K.all.sum)}${stop}`);
     ulog(u, 'RESULTS', out.length, 'today', D.n, D.sum);
   }
@@ -267,6 +267,13 @@ function create(o) {
       if (cmd === '/removeuser') { u.status = 'removed'; delete u.enc; delete u.tok; delete live[u.id]; u.has = {}; await save(true); await send(u.id, 'Your access to the bot has ended. Your keys were deleted from the bot — you can also delete them in your Kalshi/Polymarket account.'); return `🗑 ${u.name || u.id} removed; their keys were deleted.`; }
       u.paused = cmd === '/pauseuser'; await save(true); return `${u.paused ? '⏸' : '▶️'} ${u.name || u.id} ${u.paused ? 'paused' : 'resumed'}.`;
     }
+    if (cmd === '/resetstop') { // owner: lift one user's day stop now; the stop counts again from here, from their current cash
+      const u = U[a[1]]; if (!u || u.status !== 'active') return `No active user ${a[1] || ''}. /users lists them.`;
+      const K = kRoll(u), L = live[u.id]; let cash = K.day.start; try { if (L && L.k) cash = (await kBalance(L.k)).cash; } catch (e) { /* keep the old start */ }
+      K.day.stopped = false; K.day.off = K.day.sum; K.day.start = cash || K.day.start; dirty(); await save(true);
+      await send(u.id, `▶️ The owner lifted your day stop. Buying resumes at the next 12½-minute mark (stop now at ${Math.round(uStop(u) * 100)}% of ${money(K.day.start)}).`);
+      return `▶️ ${u.name || u.id}: day stop lifted — counts again from ${money(K.day.start)} (stops at −${money(uStop(u) * K.day.start)} more).`;
+    }
     if (cmd === '/setuser') { // per-user limits, owner only: floor 90–99¢, max 1–2 contracts, day stop 10–50%
       const u = U[a[1]]; if (!u || u.status === 'removed') return `No user ${a[1] || ''}. /users lists them.`;
       const k = String(a[2] || '').toLowerCase(), v = Number(a[3]); u.cfg = { ...(u.cfg || {}) };
@@ -282,7 +289,7 @@ function create(o) {
     if (cmd === '/users') {
       const xs = Object.values(U).filter(u => u.status !== 'removed'); if (!xs.length) return '👥 No users yet. When someone messages the bot you get an access request with an /adduser command.';
       return `👥 USERS${S.off ? ' (⏸ all off)' : ''}\n` + xs.map(u => { const K = u.K || { all: rec() }, D = K.day && K.day.k === ctDay(now()) ? K.day : rec(), P = live[u.id] && live[u.id].pm ? live[u.id].pm.state.all : null;
-        return `${u.status === 'active' ? (u.paused ? '⏸' : '🟢') : '⏳'} ${u.name || '—'} (${u.id}) · ${u.status}${u.has && u.has.k ? ' · Kalshi' : ''}${u.has && u.has.p ? ' · Poly' : ''}\n   ${uDesc(u)}\n   Kalshi today ${D.w}W·${D.n - D.w}L ${sgn(D.sum)} · all ${K.all.n} ${sgn(K.all.sum)}${P ? ` · Poly all ${P.n} ${sgn(P.sum)}` : ''}`; }).join('\n') + '\n/setuser <id> floor 95 | max 1 | stop 25 | reset · /adduser <id> [name] · /pauseuser <id> · /resumeuser <id> · /removeuser <id> · /usersoff · /userson';
+        return `${u.status === 'active' ? (u.paused ? '⏸' : '🟢') : '⏳'} ${u.name || '—'} (${u.id}) · ${u.status}${u.has && u.has.k ? ' · Kalshi' : ''}${u.has && u.has.p ? ' · Poly' : ''}\n   ${uDesc(u)}\n   Kalshi today ${D.w}W·${D.n - D.w}L ${sgn(D.sum)} · all ${K.all.n} ${sgn(K.all.sum)}${P ? ` · Poly all ${P.n} ${sgn(P.sum)}` : ''}`; }).join('\n') + '\n/resetstop <id> · /setuser <id> floor 95 | max 1 | stop 25 | reset · /adduser <id> [name] · /pauseuser <id> · /resumeuser <id> · /removeuser <id> · /usersoff · /userson';
     }
     return null;
   }
