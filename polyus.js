@@ -101,7 +101,7 @@ function create({ req: req0, log = () => {}, say = async () => {}, cfg = () => (
         if (y2 > 0 && (m2 >= 0.5) === up && p2 <= Math.min(hi, px + 0.03) && p2 >= lo && open + n * p2 + fee(n, p2) <= 0.6 * money0) res = await place(y2, n);
         else log('POLYUS no retry', slug, up ? 'Up' : 'Down', 'now', p2);
       } }
-    catch (e) { if (!up && /-> 4\d\d/.test(e.message)) { state.noShort = ctDay(now()); log('POLYUS short refused — Up favorites only for today', slug); } return err(`order ${slug}`, e); }
+    catch (e) { if (!up && /^POST\b/.test(e.message) && /-> 4(?!29)\d\d/.test(e.message)) { /* only the order itself being refused — live 12/12: a 429 on the re-quote's book read switched Down off all day */ state.noShort = ctDay(now()); state.noShortWhy = String(e.message).slice(0, 80); log('POLYUS short refused — Up favorites only for today', slug); } return err(`order ${slug}`, e); }
     const { r, o, filled } = res;
     if (!(filled > 0)) return log('POLYUS not filled', slug, up ? 'Up' : 'Down', px);
     const avgY = num(o.avgPx) || yesPx, fpx = r4(up ? avgY : 1 - avgY), f = fee(filled, fpx);
@@ -168,8 +168,8 @@ function create({ req: req0, log = () => {}, say = async () => {}, cfg = () => (
     const A = state.all, D = state.day.k === ctDay(now()) ? state.day : rec(), f = v => `${v >= 0 ? '+' : '−'}${money(Math.abs(v))}`;
     return `🟣 POLYMARKET REAL (${on() ? 'ON' : 'OFF — /set polylive 1'}; same rule as Kalshi)\n💰 Cash ${state.cash ? money(state.cash.cur) : '…'}\n📅 Today ${D.n} · ${D.w}W·${D.n - D.w}L · ${f(D.sum)}${state.day.stopped ? ' · 🛑 day stop' : ''}\n📊 All ${A.n} · ${A.w}W·${A.n - A.w}L · ${f(A.sum)} (95¢+ ${state.hi.n}: ${f(state.hi.sum)} · under 95¢ ${state.lo.n}: ${f(state.lo.sum)})\n⏳ ${state.p.length} open` + (state.last && now() - state.last.at < 3600e3 ? `\n⚠️ ${state.last.what}: ${state.last.msg}` : '');
   }
-  function blob() { return { all: state.all, hi: state.hi, lo: state.lo, day: state.day, p: state.p, noShort: state.noShort }; }
-  function load(b) { if (!b || typeof b !== 'object') return; for (const k of ['all', 'hi', 'lo']) if (b[k] && typeof b[k].n === 'number') state[k] = { ...rec(), ...b[k] }; if (b.day && b.day.k) state.day = { ...rec(), start: 0, stopped: false, ...b.day }; if (Array.isArray(b.p)) state.p = b.p.filter(x => x && x.slug); state.noShort = b.noShort || ''; for (const x of state.p) state.done[x.slug] = x.at || now(); }
+  function blob() { return { all: state.all, hi: state.hi, lo: state.lo, day: state.day, p: state.p, noShort: state.noShort, noShortWhy: state.noShortWhy || '' }; }
+  function load(b) { if (!b || typeof b !== 'object') return; for (const k of ['all', 'hi', 'lo']) if (b[k] && typeof b[k].n === 'number') state[k] = { ...rec(), ...b[k] }; if (b.day && b.day.k) state.day = { ...rec(), start: 0, stopped: false, ...b.day }; if (Array.isArray(b.p)) state.p = b.p.filter(x => x && x.slug); state.noShort = b.noShortWhy ? (b.noShort || '') : ''; state.noShortWhy = b.noShortWhy || ''; /* v43.10: a flag saved without its reason came from the 429 defect — cleared */ for (const x of state.p) state.done[x.slug] = x.at || now(); }
   return { state, tick, settle, enter, markets, balance, selfCheck, lines, blob, load, live: on, hasKeys: () => !!sign };
 }
 

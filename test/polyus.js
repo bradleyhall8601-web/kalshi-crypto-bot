@@ -39,10 +39,10 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
     'cpcxrp-xrp-updown-15m-x': { bids: [lv(0.995, 30)], offers: [lv(0.996, 30)] }, // over 99¢ → skip
   };
   const orders = [], settle = {}, said = [], logs = [];
-  let cash = 35, shortOk = true, dry = 0;
+  let cash = 35, shortOk = true, dry = 0, book429 = 0;
   const req = async (url, o = {}) => {
     if (url.includes('/v1/markets?')) return { markets: M };
-    let m = url.match(/\/v1\/markets\/([^/]+)\/book$/); if (m) return { marketData: { marketSlug: m[1], state: 'MARKET_STATE_OPEN', ...books[m[1].replace(/-w\w+$/, '')] } };
+    let m = url.match(/\/v1\/markets\/([^/]+)\/book$/); if (m && o.fresh && book429 > 0) { book429--; throw new Error(`GET ${url} -> 429: <!doctype html>`); } if (m) return { marketData: { marketSlug: m[1], state: 'MARKET_STATE_OPEN', ...books[m[1].replace(/-w\w+$/, '')] } };
     m = url.match(/\/v1\/markets\/([^/]+)\/settlement$/); if (m) { if (!(m[1] in settle)) throw new Error('GET -> 404: not settled'); return { slug: m[1], settlement: settle[m[1]] }; }
     if (url.endsWith('/v1/account/balances')) { ok.authSeen = o.headers && o.headers['X-PM-Signature']; return { balances: [{ currentBalance: cash, buyingPower: cash, currency: 'USD' }] }; }
     if (url.endsWith('/v2/orders')) { orders.push(o.body); if (o.body.side === 'ASK' && !shortOk) throw new Error('POST -> 400: insufficient position');
@@ -91,6 +91,9 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
   ok(U.state.noShort === U.state.day.k && logs.some(l => /short refused/.test(l)), 'if Polymarket refuses selling YES (Down bet), Down favorites stop for the day — Up favorites continue');
   const W4 = W3 + 900; T = (W4 + 900 - 150) * 1000; win(W4); const o2 = orders.length; await U.tick();
   ok(!orders.slice(o2).some(o => o.side === 'ASK') && orders.slice(o2).some(o => o.side === 'BID'), 'next window: no ASK tried, BID still placed');
+  { const G = polyus.create({ req, env, cfg: () => C, now: () => T, log: (...a) => logs.push(a.join(' ')) }); shortOk = true; dry = 1; book429 = 9;
+    const W4b = W4 + 900; T = (W4b + 900 - 150) * 1000; win(W4b); for (const k of Object.keys(books)) delete books[k]; books['cpceth-eth-updown-15m-x'] = { bids: [lv(0.05, 30)], offers: [lv(0.06, 30)] }; await G.tick();
+    ok(G.state.noShort === '', 'a 429 on the re-quote after an expired Down order does NOT switch Down favorites off for the day (live 12/12 1:57 AM CT: one 429 → Down skipped all day)'); dry = 0; book429 = 0; }
   const B = polyus.create({ req, env, cfg: () => C, now: () => T, blocked: () => 'a newer copy of the bot is running', log: (...a) => logs.push(a.join(' ')) });
   const W5 = W4 + 900; T = (W5 + 900 - 150) * 1000; win(W5); const o3 = orders.length; await B.tick();
   ok(orders.length === o3 && logs.some(l => /newer copy/.test(l)), 'no orders while another copy of the bot is running');
@@ -105,6 +108,7 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
   console.log('\n6. Restart');
   const R = polyus.create({ req, env, cfg: () => C, now: () => T }); R.load(JSON.parse(JSON.stringify(U.blob())));
   ok(R.state.all.n === U.state.all.n && R.state.noShort === U.state.noShort, 'record restored after a restart');
+  { const L = polyus.create({ req, env, cfg: () => C, now: () => T, log: () => {} }); L.load({ noShort: U.state.day.k }); ok(L.state.noShort === '', 'an old Down-off flag saved without a reason (the 429 defect) is cleared at load'); }
   ok(/POLYMARKET REAL/.test(U.lines()) && /waiting for API keys/.test(polyus.create({ req, env: {} }).lines()), '/poly text (with and without keys)');
 
   console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
