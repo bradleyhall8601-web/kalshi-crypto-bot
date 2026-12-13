@@ -122,6 +122,13 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
     ok(b10.length === 1 && b10[0].price.value === '0.980' && logs.some(l => /POLYUS ORDER rest cpc-btc/.test(l)), 'a nonsense feed book (bid above ask) is ignored; the REST book is used', JSON.stringify(b10.map(o => o.price.value)));
     const W8 = W7 + 900; win(W8); delete fb['cpc-btc-updown-15m-x']; T = (W8 + 900 - 150) * 1000; const o11 = orders.length; await H.tick();
     ok(orders.slice(o11).filter(o => /btc/.test(o.marketSlug)).length === 1, 'a market the feed has no book for is bought from the REST book');
+    { const W9 = W8 + 900; win(W9); books['cpc-btc-updown-15m-x'] = { bids: [lv(0.98, 30)], offers: [lv(0.99, 30)] }; fb['cpc-btc-updown-15m-x'] = { bid: 0.99, ask: 0, bidSize: 30, askSize: 0, state: 'MARKET_STATE_OPEN' };
+      T = (W9 + 900 - 150) * 1000; const o12 = orders.length; await H.tick();
+      ok(orders.slice(o12).filter(o => /btc/.test(o.marketSlug)).length === 0 && logs.some(l => /favorite over 99¢/.test(l)), 'live 12/13 12:27 AM: feed "bid 99¢, ask none" (favorite over 99¢) → skip; the stale REST 99¢ ask is not used');
+      const W10 = W9 + 900; win(W10); books['cpceth-eth-updown-15m-x'] = { bids: [lv(0.01, 30)], offers: [lv(0.02, 30)] }; fb['cpceth-eth-updown-15m-x'] = { bid: 0, ask: 0.01, bidSize: 0, askSize: 30, state: 'MARKET_STATE_OPEN' };
+      T = (W10 + 900 - 150) * 1000; const o13 = orders.length; await H.tick();
+      ok(orders.slice(o13).filter(o => /eth/.test(o.marketSlug)).length === 0, 'same for a Down favorite over 99¢ (feed: YES ask 1¢, no YES bids) → skip');
+      delete books['cpceth-eth-updown-15m-x']; delete fb['cpc-btc-updown-15m-x']; delete fb['cpceth-eth-updown-15m-x']; }
     dry = 0; delete bbo['cpc-btc-updown-15m-x']; polyus.create({ req, env, feed: null }); }
   { const G = polyus.create({ req, env, cfg: () => C, now: () => T, log: (...a) => logs.push(a.join(' ')) }); shortOk = true; dry = 1; book429 = 9; bbo429 = 9;
     const W4b = W4 + 900; T = (W4b + 900 - 150) * 1000; win(W4b); for (const k of Object.keys(books)) delete books[k]; books['cpceth-eth-updown-15m-x'] = { bids: [lv(0.05, 30)], offers: [lv(0.06, 30)] }; await G.tick();

@@ -81,7 +81,12 @@ function create({ req: req0, log = () => {}, say = async () => {}, cfg = () => (
     // the REST price expired and the feed's price was right. So the live feed is the primary book; REST only when the feed has nothing.
     let B = fbook(slug), src = 'feed';
     if (!B) { src = 'rest'; // v43.16 diagnostic: live 12/12 10:27–10:57 PM three REST-priced 99¢ orders expired while the feed was connected — log why the feed book was passed over
-      const raw = FEED && FEED.healthy() ? FEED.book(slug) : null; log('POLYUS feed book unused', slug, raw ? `rejected bid ${raw.bid} ask ${raw.ask} ${raw.state || ''}` : FEED ? (FEED.healthy() ? 'no book for slug' : 'feed not healthy') : 'no feed');
+      const raw = FEED && FEED.healthy() ? FEED.book(slug) : null;
+      // v43.17: live 12/13 12:27 AM the log proved it — the feed showed "bid 0.99, ask 0" (every Up offer gone = favorite over 99¢) while
+      // REST still showed a stale 99¢ ask; REST-priced orders at 99¢ expired (and the extra REST reads drew a 429). A one-sided feed book at
+      // the extreme is the truth: nothing to buy at ≤99¢, so skip like any "no price" market instead of asking the lagging REST book.
+      if (raw && (!raw.state || raw.state === 'MARKET_STATE_OPEN') && ((raw.bid >= 0.98 && !(raw.ask > 0)) || (raw.ask > 0 && raw.ask <= 0.02 && !(raw.bid > 0)))) return log('POLYUS skip', slug, 'no price', `(live feed: favorite over 99¢, bid ${raw.bid} ask ${raw.ask})`);
+      log('POLYUS feed book unused', slug, raw ? `rejected bid ${raw.bid} ask ${raw.ask} ${raw.state || ''}` : FEED ? (FEED.healthy() ? 'no book for slug' : 'feed not healthy') : 'no feed');
       B = bookOf(await req(`${GW}/v1/markets/${slug}/book`)); }
     if (B.state && B.state !== 'MARKET_STATE_OPEN') return log('POLYUS skip', slug, B.state);
     const midY = (B.bid && B.ask) ? (B.bid + B.ask) / 2 : (B.ask || B.bid); if (!midY) return log('POLYUS skip', slug, 'empty book');
