@@ -31,5 +31,16 @@ const sends = re => W.tg.filter(x => x.method === 'sendMessage' && re.test(Strin
   console.log('\n3. Pinned message really gone (400 not found): a new one is posted once');
   W.editGone = true; W.pinnedId = 999999; await send('/set slip 0.02'); await wait(2500);
   ok((W.settingsSends || 0) === base + 1, 'exactly one new settings message', W.settingsSends);
+  console.log('\n4. Telegram stops answering: trading is not held up, reports wait and go out once (live 12/12 7:12 PM)');
+  W.editGone = false; await wait(2000);
+  W.tgHang = true; const n4 = W.tg.length; const t4 = Date.now();
+  await send('/status'); await wait(400); await send('/help'); await wait(400); await send('/status'); await wait(600);
+  const tried = W.tg.slice(n4).filter(x => x.method === 'sendMessage').length;
+  ok(tried <= 1, 'after the first timeout, further Telegram sends are not attempted (no 15 s waits each)', tried);
+  W.tgHang = false; await wait(2500);
+  const after = W.tg.slice(n4).filter(x => x.method === 'sendMessage');
+  const t2 = after.map(x => String(x.body.text).slice(0, 30)), d2 = t2.length - new Set(after.map(x => x.body.text)).size;
+  ok(after.length >= 2 && d2 <= 1, 'queued reports are delivered after Telegram answers again, without repeats', JSON.stringify(t2));
+  void t4;
   console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
 })();

@@ -325,10 +325,20 @@ async function kalshiOnce(method, path, body) {
   ).toString('base64');
   return req(BASE + PREFIX + path, { method, body, headers: { 'KALSHI-ACCESS-KEY': KEY_ID, 'KALSHI-ACCESS-TIMESTAMP': ts, 'KALSHI-ACCESS-SIGNATURE': sig } });
 }
-async function tg(method, payload, tries = 0) {
+// v43.15 Telegram breaker (live 12/12 7:12 PM CT: Telegram stopped answering; one settings edit plus its 3 retries held the trading loop
+// ~70 s and the 12½-minute Kalshi entry for that window never ran). After a timeout, Telegram calls fail fast for a short while instead of
+// each waiting 15 s; reports are queued in order and sent once Telegram answers again. Trading never waits on Telegram for long.
+let tgDownUntil = 0; const tgQueue = []; const TG_PAUSE = env.BOT_TEST === '1' ? 1500 : 30e3;
+setInterval(async () => { while (tgQueue.length && Date.now() >= tgDownUntil) { const p = tgQueue[0]; const r = await tg('sendMessage', p, 0, true); if (r && r.queued) break; tgQueue.shift(); } }, env.BOT_TEST === '1' ? 300 : 10e3).unref();
+async function tg(method, payload, tries = 0, flushing = false) {
+  if (Date.now() < tgDownUntil) {
+    if (method === 'sendMessage') { if (!flushing) { if (tgQueue.length < 60) tgQueue.push(payload); else log('telegram queue full — dropped', String(payload.text || '').slice(0, 80)); } return { ok: false, queued: true }; }
+    return { ok: false, error: 'telegram not answering (paused ' + Math.round((tgDownUntil - Date.now()) / 1000) + ' s)' };
+  }
   try { return await req(`https://api.telegram.org/bot${TG_TOKEN}/${method}`, { method: 'POST', body: payload }); }
   catch (e) {
     if (/not modified/.test(e.message)) return { ok: false, error: e.message };
+    if (/abort|timeout/i.test(e.message)) { tgDownUntil = Date.now() + TG_PAUSE; log('telegram error', e.message, '— pausing Telegram calls', TG_PAUSE / 1000, 's'); return { ok: false, error: e.message }; }
     // network blips ("fetch failed", timeouts) and 429/5xx get retried so a report isn't silently lost; other 4xx are real errors
     // a timed-out send may already have been delivered: retrying sendMessage on a timeout posts the same message 2–4 times (11/29 7:13 PM), so only requests Telegram never got are resent
     const ambiguous = /abort|timeout/i.test(e.message) && method === 'sendMessage';
