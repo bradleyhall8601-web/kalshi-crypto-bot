@@ -40,8 +40,12 @@ const btn = (a, i = 0) => a.reply_markup.inline_keyboard[0][i].callback_data;
   console.log('\n2. Security');
   let r = await post({ message: { chat: { id: 42 }, text: '/status' } }, {});
   ok(r.status === 403, 'webhook without secret rejected (403)');
+  r = await post({ message: { chat: { id: 42 }, text: '/status' } }, { 'x-telegram-bot-api-secret-token': 'x'.repeat(64) });
+  ok(r.status === 403, 'webhook with a wrong secret of the right length rejected (403)');
   r = await post({}, {}, '/');
   ok(r.status === 200 && (await r.text()) === 'ok', 'public page reveals nothing');
+  { const h = await new Promise(res => require('http').get(`http://127.0.0.1:${process.env.PORT}/`, x => { x.resume(); res(x.headers); }).on('error', () => res({})));
+    ok(h['x-content-type-options'] === 'nosniff' && /max-age/.test(h['strict-transport-security'] || ''), 'public page sends security headers (v43.18)'); }
   await post({ message: { chat: { id: 999, type: 'private' }, from: { first_name: 'Zed' }, text: '/status' } }); await wait(200);
   ok(W.tg.some(x => x.method === 'sendMessage' && String(x.body.chat_id) === '999' && /private bot/i.test(x.body.text)), 'stranger gets "private bot" (v43: and the owner gets an access request, see test/users.js)');
   await post({ callback_query: { id: 'z', data: 'b|X|y|500|1', message: { chat: { id: 999 }, message_id: 1, date: 0 } } }); await wait(200);

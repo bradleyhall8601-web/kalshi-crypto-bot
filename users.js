@@ -95,15 +95,16 @@ function create(o) {
   }
   async function web(rq, rs) { // GET/POST /join/<token> — returns true when handled
     const m = String(rq.url || '').match(/^\/join\/([A-Za-z0-9_-]{20,64})$/); if (!m) return false;
-    const hdr = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'" };
+    const hdr = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'", 'X-Content-Type-Options': 'nosniff', 'Strict-Transport-Security': 'max-age=31536000' };
     const out = (code, html) => { rs.writeHead(code, hdr); rs.end(html); };
     const u = S.ready && byTok(m[1]);
     if (!u) { out(404, page('Link expired', '<p>This link is no longer valid. Send /link to the bot in Telegram for a new one.</p>')); return true; }
     if (rq.method === 'GET') { out(200, form(u)); return true; }
     if (rq.method !== 'POST') { out(405, page('Not allowed', '')); return true; }
-    const body = await new Promise(res => { let b = ''; rq.on('data', c => { b += c; if (b.length > 20000) rq.destroy(); }); rq.on('end', () => res(b)); rq.on('error', () => res('')); });
+    const body = await new Promise(res => { let b = '', big = false; rq.on('data', c => { if (big) return; b += c; if (b.length > 20000) { big = true; b = ''; res(null); } }); rq.on('end', () => res(big ? null : b)); rq.on('error', () => res('')); rq.on('close', () => res(big ? null : b)); });
+    if (body === null) { out(413, page('Too large', '<p>That was too much text. Paste only the keys.</p>')); return true; } // v43.18: an oversized post is answered, not left hanging
     const f = Object.fromEntries(new URLSearchParams(body)), kid = String(f.kid || '').trim(), pem = String(f.pem || '').trim(), pid = String(f.pid || '').replace(/\s+/g, ''), psec = String(f.psec || '').replace(/\s+/g, '');
-    if (++u.tok.tries > 5) { delete u.tok; dirty(); out(429, page('Too many tries', '<p>Send /link in Telegram for a new link.</p>')); return true; }
+    dirty(); if (++u.tok.tries > 5) { delete u.tok; dirty(); out(429, page('Too many tries', '<p>Send /link in Telegram for a new link.</p>')); return true; }
     const bad = msg => out(400, page('Not linked yet', `<p>${esc(msg)}</p><p><a href="">Try again</a></p>`));
     if (!(kid && pem) && !(pid && psec)) { bad('Enter your Kalshi key, your Polymarket key, or both.'); return true; }
     const creds = {}, got = [];
@@ -249,6 +250,7 @@ function create(o) {
     if (msg.chat.type !== 'private') return true; // groups: ignore
     if (!u || u.status === 'removed') {
       const name = [msg.from && msg.from.first_name, msg.from && msg.from.last_name].filter(Boolean).join(' ') || 'someone', un = msg.from && msg.from.username ? ' @' + msg.from.username : '';
+      if (Object.keys(S.asked).length > 500) S.asked = {}; // v43.18: strangers' access requests can't grow memory without limit
       if (!S.asked[id] || now() - S.asked[id] > 12 * 3600e3) { S.asked[id] = now(); await say(`👤 Access request: ${name}${un} (id ${id})\nTo let them use the bot: /adduser ${id} ${name.split(' ')[0]}`); }
       await send(id, 'This is a private bot. Your request was sent to the owner — you\'ll get a message here once you\'re added.'); return true;
     }

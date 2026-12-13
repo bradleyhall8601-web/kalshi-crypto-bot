@@ -66,6 +66,8 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
   console.log('\n3. The signup page');
   const g = await web('/join/' + link); ok(g.code === 200 && /Kalshi private key/.test(g.body) && /not proven profitable/.test(g.body) && g.h['Cache-Control'] === 'no-store' && /default-src 'none'/.test(g.h['Content-Security-Policy']), 'GET shows the form, the real-money warning, no caching, strict content policy');
   ok((await web('/join/' + 'x'.repeat(32))).code === 404, 'an unknown link is refused');
+  ok(g.h['X-Content-Type-Options'] === 'nosniff' && /max-age/.test(g.h['Strict-Transport-Security'] || '') && /frame-ancestors 'none'/.test(g.h['Content-Security-Policy']), 'signup page sends security headers (v43.18)');
+  { const big = await web('/join/' + link, 'POST', { kid: 'k'.repeat(25000), pem: 'x' }); ok(big.code === 413, 'an oversized form is answered 413, not left hanging (v43.18)'); }
   ok((await web('/other')).handled === false, 'other paths are not handled by the signup page');
   const bad = await web('/join/' + link, 'POST', { kid: 'wrong-key', pem: PEM });
   ok(bad.code === 400 && /did not accept/.test(bad.body) && US.U['5551234'].status === 'pending', 'a wrong Kalshi key is refused and nothing is linked');

@@ -2128,10 +2128,12 @@ async function onUpdate(u) {
 
 // ---------- server ----------
 const HOOK_SECRET = crypto.createHash('sha256').update('wh:' + TG_TOKEN + KEY_ID).digest('hex');
+const sameSecret = (a, b) => { const x = Buffer.from(String(a || '')), y = Buffer.from(String(b || '')); return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y); };
+const SEC_HDR = { 'X-Content-Type-Options': 'nosniff', 'Strict-Transport-Security': 'max-age=31536000', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' };
 const HOOK = '/tg/' + crypto.createHash('sha256').update(TG_TOKEN || 'x').digest('hex').slice(0, 24);
 http.createServer((rq, rs) => {
   if (rq.method === 'POST' && rq.url === HOOK) {
-    if (rq.headers['x-telegram-bot-api-secret-token'] !== HOOK_SECRET) { rs.statusCode = 403; return rs.end(); }
+    if (!sameSecret(rq.headers['x-telegram-bot-api-secret-token'], HOOK_SECRET)) { rs.statusCode = 403; return rs.end(); } // v43.18: constant-time compare
     let b = ''; rq.on('data', c => { b += c; if (b.length > 1e6) rq.destroy(); }); rq.on('end', () => { rs.end('ok'); let u; try { u = JSON.parse(b); } catch (e) { return; }
       onUpdate(u).catch(async e => {
         log('update err', e.message);
@@ -2142,7 +2144,7 @@ http.createServer((rq, rs) => {
     return;
   }
   if (/^\/join\//.test(rq.url || '')) { USERS.web(rq, rs).catch(e => { log('USERS web failed', e.message); try { rs.writeHead(500); rs.end('error'); } catch (e2) { /* already answered */ } }); return; } // users' private signup links
-  rs.setHeader('Content-Type', 'text/plain'); rs.end('ok'); // reveal nothing publicly
+  for (const [h, v] of Object.entries(SEC_HDR)) rs.setHeader(h, v); rs.setHeader('Content-Type', 'text/plain'); rs.end('ok'); // reveal nothing publicly
 }).listen(env.PORT || 10000, async () => {
   log('listening', env.PORT || 10000);
   if (TG_TOKEN && PUBLIC_URL) { const r = await tg('setWebhook', { url: PUBLIC_URL + HOOK, secret_token: HOOK_SECRET, allowed_updates: ['message', 'callback_query'], drop_pending_updates: true }); log('webhook', JSON.stringify(r)); }
