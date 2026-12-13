@@ -80,7 +80,9 @@ function create({ req: req0, log = () => {}, say = async () => {}, cfg = () => (
     // v43.14: live 12/12 4:27 PM the REST book (and its 20 s shared cache) showed SOL 93/94¢ while the live feed showed 96/98¢ — the IOC at
     // the REST price expired and the feed's price was right. So the live feed is the primary book; REST only when the feed has nothing.
     let B = fbook(slug), src = 'feed';
-    if (!B) { src = 'rest'; B = bookOf(await req(`${GW}/v1/markets/${slug}/book`)); }
+    if (!B) { src = 'rest'; // v43.16 diagnostic: live 12/12 10:27–10:57 PM three REST-priced 99¢ orders expired while the feed was connected — log why the feed book was passed over
+      const raw = FEED && FEED.healthy() ? FEED.book(slug) : null; log('POLYUS feed book unused', slug, raw ? `rejected bid ${raw.bid} ask ${raw.ask} ${raw.state || ''}` : FEED ? (FEED.healthy() ? 'no book for slug' : 'feed not healthy') : 'no feed');
+      B = bookOf(await req(`${GW}/v1/markets/${slug}/book`)); }
     if (B.state && B.state !== 'MARKET_STATE_OPEN') return log('POLYUS skip', slug, B.state);
     const midY = (B.bid && B.ask) ? (B.bid + B.ask) / 2 : (B.ask || B.bid); if (!midY) return log('POLYUS skip', slug, 'empty book');
     const up = midY >= 0.5;
