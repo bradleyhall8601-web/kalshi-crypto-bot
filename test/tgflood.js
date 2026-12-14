@@ -42,5 +42,12 @@ const sends = re => W.tg.filter(x => x.method === 'sendMessage' && re.test(Strin
   const t2 = after.map(x => String(x.body.text).slice(0, 30)), d2 = t2.length - new Set(after.map(x => x.body.text)).size;
   ok(after.length >= 2 && d2 <= 1, 'queued reports are delivered after Telegram answers again, without repeats', JSON.stringify(t2));
   void t4;
+  console.log('\n5. Telegram times out again while held messages go out: none is lost (live 12/13 7:12 PM)');
+  await wait(2500); W.tgHang = true; const k5 = (W.tgOk || []).length;
+  await send('/help'); await wait(300); await send('/status'); await wait(2600); // the first flush tries run while Telegram still times out
+  W.tgHang = false; await wait(4000);
+  const got = (W.tgOk || []).slice(k5).filter(x => x.method === 'sendMessage').map(x => String(x.body.text));
+  ok(got.length >= 2 && got.some(t => /^📊 Status/.test(t)) && got.some(t => !/^📊 Status/.test(t)), 'both held messages arrive after a second timeout', JSON.stringify(got.map(t => t.slice(0, 25))));
+  ok(got.length === new Set(got).size, 'and neither arrives twice', got.length);
   console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
 })();

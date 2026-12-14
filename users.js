@@ -32,7 +32,7 @@ function create(o) {
   const pause = ms => test || ms <= 0 ? Promise.resolve() : new Promise(r => setTimeout(r, ms));
   const ulog = (u, ...a) => log(`USER ${u.id}`, ...a);
   const send = async (id, text) => { const r = await tg('sendMessage', { chat_id: id, text: String(text).slice(0, 4000) }).catch(e => ({ ok: false, error: e.message }));
-    log(`TG→USER ${id}`, r && r.ok ? 'sent' : 'NOT SENT ' + String(r && r.error || '').slice(0, 80), '|', String(text).split('\n')[0].slice(0, 60)); return r; }; // checks can see each user got their messages
+    log(`TG→USER ${id}`, r && r.ok ? 'sent' : r && r.queued ? 'held (Telegram not answering — goes out when it is back)' : 'NOT SENT ' + String(r && r.error || '').slice(0, 80), '|', String(text).split('\n')[0].slice(0, 60)); return r; }; // checks can see each user got their messages
   const sgn = v => `${v >= 0 ? '+' : '−'}${money(Math.abs(v))}`;
 
   // ---------- per-user limits (owner sets with /setuser; users can't change them) ----------

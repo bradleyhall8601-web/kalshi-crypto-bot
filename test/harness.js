@@ -43,6 +43,7 @@ global.fetch = async (url, o = {}) => {
     const method = u.split('/').pop();
     W.tg.push({ method, body: b });
     if (W.tgHang && method !== 'getChat') { const e = new Error('The operation was aborted due to timeout'); e.name = 'TimeoutError'; throw e; } // tests: Telegram not answering (11/29 7:13 PM)
+    (W.tgOk = W.tgOk || []).push({ method, body: b }); // what Telegram actually answered
     if (method === 'getChat' && W.chatFail > 0) { W.chatFail--; return J({ ok: false, description: 'Internal Server Error' }, 500); } // tests: Telegram down at boot
     if (method === 'getChat') return J({ ok: true, result: W.pinned ? { pinned_message: { message_id: W.pinnedId, text: W.pinned } } : {} });
     if (method === 'editMessageText' && W.editGone && b.message_id !== W.pinnedId) return J({ ok: false, description: 'Bad Request: message to edit not found' }, 400); // tests: pinned settings deleted

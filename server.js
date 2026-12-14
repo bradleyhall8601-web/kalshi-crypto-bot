@@ -329,7 +329,11 @@ async function kalshiOnce(method, path, body) {
 // ~70 s and the 12½-minute Kalshi entry for that window never ran). After a timeout, Telegram calls fail fast for a short while instead of
 // each waiting 15 s; reports are queued in order and sent once Telegram answers again. Trading never waits on Telegram for long.
 let tgDownUntil = 0; const tgQueue = []; const TG_PAUSE = env.BOT_TEST === '1' ? 1500 : 30e3;
-setInterval(async () => { while (tgQueue.length && Date.now() >= tgDownUntil) { const p = tgQueue[0]; const r = await tg('sendMessage', p, 0, true); if (r && r.queued) break; tgQueue.shift(); } }, env.BOT_TEST === '1' ? 300 : 10e3).unref();
+// v43.19: live 12/13 7:12 PM — Telegram timed out again while the held messages were being sent; the one being sent was dropped. Now a message is only
+// let go once Telegram answered it (or after 5 tries), and the log says how many held messages went out.
+setInterval(async () => { let out = 0; while (tgQueue.length && Date.now() >= tgDownUntil) { const p = tgQueue[0]; const r = await tg('sendMessage', { ...p, _tries: undefined }, 0, true);
+  if ((r && r.queued) || (!(r && r.ok) && Date.now() < tgDownUntil && (p._tries = (p._tries || 0) + 1) < 5)) break; tgQueue.shift(); if (r && r.ok) out++; }
+  if (out) log('telegram back — sent', out, 'held message(s),', tgQueue.length, 'still waiting'); }, env.BOT_TEST === '1' ? 300 : 10e3).unref();
 async function tg(method, payload, tries = 0, flushing = false) {
   if (Date.now() < tgDownUntil) {
     if (method === 'sendMessage') { if (!flushing) { if (tgQueue.length < 60) tgQueue.push(payload); else log('telegram queue full — dropped', String(payload.text || '').slice(0, 80)); } return { ok: false, queued: true }; }
