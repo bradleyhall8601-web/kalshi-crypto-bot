@@ -28,7 +28,7 @@ const passes = s => s.n >= PROOF.n && s.avg >= PROOF.avg && s.lb > 0;
 
 function create({ req, log = () => {}, say = async () => {}, now = () => Date.now(), money = x => '$' + x.toFixed(2) }) {
   const P = polyus.create({ req, log, win: W, match: /up or down 5m/i, tag: '[5m paper]', rule: () => null, env: { BOT_TEST: process.env.BOT_TEST }, cfg: () => ({}), now });
-  const state = { r: {}, p: [], done: {}, mk: {}, seen: null, proven: '' };
+  const state = { r: {}, p: [], done: {}, mk: {}, seen: null, proven: '', back: 0 };
   for (const R of RULES) state.r[R.id] = rec();
   const busy15 = () => { const l = 900 - Math.floor(now() / 1000) % 900; return l <= 220 && l >= 90; }; // the real 15-min buying seconds
 
@@ -51,7 +51,7 @@ function create({ req, log = () => {}, say = async () => {}, now = () => Date.no
   async function snap(start, close, E) {
     let L = []; try { L = await list(start, close); } catch (e) { return log('POLY5 markets failed', String(e.message).slice(0, 120)); }
     for (const m of L) {
-      let B; try { B = await bookFor(m.slug); } catch (e) { log('POLY5 book failed', m.slug, String(e.message).slice(0, 80)); continue; }
+      let B; try { B = await bookFor(m.slug); } catch (e) { log('POLY5 book failed', m.slug, String(e.message).replace(/https?:\/\/\S+/g, '').slice(0, 140)); continue; }
       if (!B || B.over99) continue;
       if (B.state && B.state !== 'MARKET_STATE_OPEN') continue;
       const mid = (B.bid && B.ask) ? (B.bid + B.ask) / 2 : (B.ask || B.bid); if (!mid) continue;
@@ -73,7 +73,9 @@ function create({ req, log = () => {}, say = async () => {}, now = () => Date.no
   }
 
   async function settle() {
-    if (busy15()) return;
+    // v43.21: live 12/13 8:35–9:05 PM the paper settlement reads drew 429s that also hit real 15-min settlement reads (Viri 9:01–9:04 PM).
+    // Paper results are only read 5–10 min into each 15-min window (the real 15-min bets have settled by then), and pause 3 min after a 429.
+    const l15 = 900 - Math.floor(now() / 1000) % 900; if (l15 > 600 || l15 < 300 || state.back > now()) return;
     const due = state.p.filter(x => now() > x.c + 30e3); if (!due.length) return;
     const slugs = [...new Set(due.map(x => x.slug))].filter(s => !(state.done[`s:${s}`] > now())).slice(0, 6);
     let got = 0;
@@ -81,7 +83,7 @@ function create({ req, log = () => {}, say = async () => {}, now = () => Date.no
       state.done[`s:${slug}`] = now() + 45e3;
       try { const s = await req(`${GW}/v1/markets/${slug}/settlement`); const v = Number(s && s.settlement);
         if (v === 1 || v === 0) { for (const x of state.p.filter(y => y.slug === slug)) { const won = x.up === (v === 1), pl = r4((won ? 1 - x.px : -x.px) - polyus.fee(1, x.px)), R = state.r[x.rid] || (state.r[x.rid] = rec()); R.n++; if (won) R.w++; R.sum = r4(R.sum + pl); R.sq = r4(R.sq + pl * pl); got++; } state.p = state.p.filter(y => y.slug !== slug); } }
-      catch (e) { if (/-> 404/.test(e.message)) { const c = (state.p.find(y => y.slug === slug) || {}).c || 0; if (now() > c + 6 * 3600e3) { state.p = state.p.filter(y => y.slug !== slug); log('POLY5 no settlement after 6 h — dropped', slug); } } else log('POLY5 settle failed', slug, String(e.message).slice(0, 80)); }
+      catch (e) { if (/-> 404/.test(e.message)) { const c = (state.p.find(y => y.slug === slug) || {}).c || 0; if (now() > c + 6 * 3600e3) { state.p = state.p.filter(y => y.slug !== slug); log('POLY5 no settlement after 6 h — dropped', slug); } } else { if (/-> 429/.test(e.message)) { state.back = now() + 180e3; log('POLY5 settle rate-limited — paper results wait 3 min'); break; } log('POLY5 settle failed', slug, String(e.message).replace(/https?:\/\/\S+/g, '').slice(0, 140)); } }
     }
     if (got) { log('POLY5 RECORD', RULES.map(R => { const s = stats(state.r[R.id]); return `${R.id} n=${s.n} avg=${(s.avg * 100).toFixed(1)}¢ lb=${(s.lb * 100).toFixed(1)}¢`; }).join(' | ')); await judge(); }
   }
