@@ -8,6 +8,7 @@ const news = require('./news');
 const other = require('./other');
 const poly = require('./poly');
 const polyus = require('./polyus');
+const pm5 = require('./pm5');
 const users = require('./users');
 
 const env = process.env;
@@ -156,8 +157,8 @@ let saveChain = Promise.resolve();
 function saveSettings() { saveChain = saveChain.then(saveSettingsNow, saveSettingsNow); return saveChain; }
 async function saveSettingsNow() {
   if (!OWNER || !S.settingsReady || S.standby) return; // never overwrite saved records with defaults, or from a copy that has been replaced
-  const blob = {}; for (const x of Object.values(SETTINGS)) blob[x.key] = CFG[x.key]; blob.SERIES = CFG.SERIES; blob.manualLock = S.manualLock; blob.paused = S.paused; blob.v = 42; if (S.manAll) blob.MANA = S.manAll; blob.OWNER = { id: BOOT.id, at: BOOT.at }; blob.REST = S.rest; blob.PAPERS = { r: S.paper.r, tot: S.paper.tot, pos: S.paper.pos, bids: S.paper.bids, since: S.paper.since, old: S.paper.old, late: lateBlob() }; blob.LANES = S.lanes; blob.CALFIT = S.cal; blob.SC = S.sc; blob.LED = S.led; blob.SETL = S.setlTs; blob.LRN = S.learn; blob.NPS = (S.pauseStories || []).slice(-30); blob.OT = OT.blob(); // stories already paused for survive restarts; weather/sports practice records
-  if (DB.on && DB.loaded) { const late = (blob.PAPERS && blob.PAPERS.late) || {}; dbQueue({ poly: PM.blob(), polyus: PMU.blob(), sw: late.sw || null, otp: (blob.OT && blob.OT.p) || [], schist: (S.sc && S.sc.hist) || [], lrn: blob.LRN || null });
+  const blob = {}; for (const x of Object.values(SETTINGS)) blob[x.key] = CFG[x.key]; blob.SERIES = CFG.SERIES; blob.manualLock = S.manualLock; blob.paused = S.paused; blob.v = 43; if (S.manAll) blob.MANA = S.manAll; blob.OWNER = { id: BOOT.id, at: BOOT.at }; blob.REST = S.rest; blob.PAPERS = { r: S.paper.r, tot: S.paper.tot, pos: S.paper.pos, bids: S.paper.bids, since: S.paper.since, old: S.paper.old, late: lateBlob() }; blob.LANES = S.lanes; blob.CALFIT = S.cal; blob.SC = S.sc; blob.LED = S.led; blob.SETL = S.setlTs; blob.LRN = S.learn; blob.NPS = (S.pauseStories || []).slice(-30); blob.OT = OT.blob(); // stories already paused for survive restarts; weather/sports practice records
+  if (DB.on && DB.loaded) { const late = (blob.PAPERS && blob.PAPERS.late) || {}; dbQueue({ poly: PM.blob(), polyus: PMU.blob(), poly5: PM5.blob(), polyus5: PMU5.blob(), sw: late.sw || null, otp: (blob.OT && blob.OT.p) || [], schist: (S.sc && S.sc.hist) || [], lrn: blob.LRN || null });
     if (dbHealthy()) { const l2 = { ...late }; delete l2.sw; blob.PAPERS = { ...blob.PAPERS, late: l2 }; if (blob.OT && blob.OT.p) blob.OT = OT.blob(false); if (blob.SC) blob.SC = { ...blob.SC, hist: [] }; delete blob.LRN; blob.DBX = 1; } } // that history lives in Neon (dbLoad fills it back)
   const J = () => JSON.stringify(blob, (k, v) => typeof v === 'number' && !Number.isInteger(v) ? Math.round(v * 1e4) / 1e4 : v); // 11/30: float noise (0.41818181818181815) filled the 4,096-char message (4,089 at 10:48 AM) — 4 decimals is plenty
   let text = '⚙️ BOT SETTINGS (do not unpin)\n' + J();
@@ -178,6 +179,7 @@ async function saveSettingsNow() {
   if (text.length > 4090) { blob.PAPERS = { ...blob.PAPERS, late: lateBlob(1, false) }; blob.LANES = Object.fromEntries(Object.entries(blob.LANES || {}).map(([k, v]) => [k, { ...v, r: (v.r || []).slice(-3) }])); blob.NPS = (blob.NPS || []).slice(-1); text = zip(); if (Date.now() - (S.trimLog || 0) > 3600e3) { S.trimLog = Date.now(); log('SETTINGS: recent-result lists trimmed to fit (no room)'); } } // last history-only trim: never settings, live records, positions or anchors
   if (Date.now() - (S.sizeLog || 0) > 3600e3 || (text.length > 4050 && Date.now() - (S.sizeLog || 0) > 300e3)) { S.sizeLog = Date.now(); log('SETTINGS SIZE', text.length, 'of 4096'); }
   if (text.length > 4090) { if (Date.now() - (S.bigWarn || 0) > 3600e3) { S.bigWarn = Date.now(); log('SETTINGS TOO BIG', text.length, 'chars — not saved'); say('⚠️ Settings too big to save — tell Claude.').catch(() => {}); } return; }
+  if (DB.on && (text !== S.bkText || Date.now() - (S.bkAt || 0) > 600e3)) { S.bkText = text; S.bkAt = Date.now(); dbPut('settings', { text, at: Date.now() }).catch(e => { S.bkText = ''; log('SETTINGS Neon copy failed', e.message); }); } // v43.20 backup of the pin
   if (pinnedId) { const r = await tg('editMessageText', { chat_id: OWNER, message_id: pinnedId, text }); if (r.ok || /not modified/.test(r.error || '')) return;
     // 11/29 7:13 PM: Telegram timed out and every failed edit posted a brand-new settings message (and a timed-out send can arrive several times) — flooding the chat. Post a new copy only when Telegram says the pinned one is really gone.
     if (!/-> 400/.test(r.error || '') || !/not found|can't be edited|MESSAGE_ID_INVALID/i.test(r.error || '')) { S.saveMiss = (S.saveMiss || 0) + 1; if (Date.now() - (S.saveMissLog || 0) > 600e3) { S.saveMissLog = Date.now(); log('SETTINGS save skipped — Telegram not answering, will retry', S.saveMiss); } if (!S.saveRetryT) S.saveRetryT = setTimeout(() => { S.saveRetryT = null; saveSettings().catch(() => {}); }, env.BOT_TEST === '1' ? 300 : 60e3); return; } }
@@ -193,8 +195,18 @@ async function loadSettings() {
   if (!OWNER) { S.settingsReady = true; return; }
   const r = await tg('getChat', { chat_id: OWNER });
   if (!r.ok) return settingsRetry('Telegram could not be read');
-  const pm = r.result.pinned_message;
-  if (!pm || !String(pm.text || '').startsWith('⚙️ BOT SETTINGS')) { if (!S.settingsReady) log('SETTINGS none saved yet — starting fresh'); S.settingsReady = true; return; }
+  let pm = r.result.pinned_message;
+  // v43.20: live 12/13 7:36 PM CT the restarted copy got no settings pin back from Telegram (right after a Telegram outage), "started fresh"
+  // on the built-in defaults and saved them over the real settings: model bids went real, the 90¢ floor fell to 60¢, the 12½-min rule
+  // switched off. Now: the pin is also kept in Neon; if Telegram has no pin the Neon copy is used, and a bot that has run before (Neon
+  // has its records) NEVER starts fresh — it waits, with no new real bets, until the saved settings can be read.
+  if (!pm || !String(pm.text || '').startsWith('⚙️ BOT SETTINGS')) {
+    let bk = null; if (DB.on) { try { bk = await dbGet('settings'); } catch (e) { return settingsRetry('settings pin missing and Neon not answering'); } }
+    if (bk && String(bk.text || '').startsWith('⚙️ BOT SETTINGS')) { log('SETTINGS pin missing — using the Neon copy saved', Math.round((Date.now() - (bk.at || 0)) / 60e3), 'min ago'); pm = { text: bk.text }; pinnedId = null; }
+    else { let ran = false; if (DB.on) { try { ran = !!(await dbGet('extras')); } catch (e) { return settingsRetry('settings pin missing and Neon not answering'); } }
+      if (ran) return settingsRetry('the settings pin is missing');
+      if (!S.settingsReady) log('SETTINGS none saved yet — starting fresh (first run)'); S.settingsReady = true; return; }
+  }
   try {
     const zi = pm.text.indexOf('\nZ:');
     const blob = zi >= 0 ? JSON.parse(zlib.inflateRawSync(Buffer.from(pm.text.slice(zi + 3).trim(), 'base64')).toString()) : JSON.parse(pm.text.slice(pm.text.indexOf('{')));
@@ -232,6 +244,12 @@ async function loadSettings() {
     if (blob.LED && typeof blob.LED.spent === 'number') S.led = { ...newLed(blob.LED.day), ...blob.LED };
     if (blob.MANA && typeof blob.MANA.n === 'number') S.manAll = blob.MANA;
     if (!(blob.v >= 17) && env.BOT_TEST !== '1' && S.led && String(S.led.day) === '1795586400' && S.led.w >= 4) { S.led.w -= 4; S.led.pnl = Math.round((S.led.pnl - 1.09) * 100) / 100; log('LED FIX', 'removed the 12:45 PM CT results counted twice on 11/25 (4W, +$1.09)'); setTimeout(saveSettings, 3000); } // v17: one-time correction of today's tally
+    if (!(blob.v >= 43) && env.BOT_TEST !== '1' && blob.v >= 42 && blob.PAPER !== 1) { // v43.20: undo the 7:36 PM CT defaults (see loadSettings) — the settings in force before it
+      Object.assign(CFG, { PAPER: 1, LATE_LIVE: 1, LATE_MIN: 0.9, LATE_MAX: 0.99, LATE_MAXN: 2, LATE_SIDE2: 0, LATE_AM: 0, LATE_XC: 0, LATE_AUTO: 0, LATE_STOP: 10000, DAY_LOSS_PCT: 0.5, LOCK_KEEP: 0, MIN_PRICE: 0.4, TRADE_PCT: 0.06, DAILY_MIN_EQUITY: 50, MAKER: 1, KELLY: 0.5 });
+      for (const x of ALL_SERIES) if (!CFG.SERIES.includes(x)) CFG.SERIES.push(x);
+      setTimeout(async () => { const L = lateState(); L.ch = 'm125'; L.gv = { k: 'm125', n0: L.live.n || 0, s0: L.live.sum || 0, c0: L.live.cost || 0, t: 0 };
+        for (const o of Object.values(S.rest || {})) await cancelBid(o, 'settings restored — model bids back to practice').catch(() => {});
+        saveSettings(); say(`🔧 SETTINGS RESTORED — COO fix 12/13 (your "why the losing streak?")\n❗ Cause: at 7:36 PM the restarted bot couldn't read its saved settings from Telegram (right after Telegram's outage) and started on factory defaults. That switched the practice-only model bids to REAL money (the 7:45 XRP/NEAR/SOL/ZEC bets: 1W·3L −$5.51), dropped the price floor to 60¢ and turned the 12½-min rule off.\n✅ Back to your settings: 12½-min rule ON, ${Math.round(CFG.LATE_MIN * 100)}–${Math.round(CFG.LATE_MAX * 100)}¢, max ${CFG.LATE_MAXN} contracts, 50% day stop; model bids PRACTICE only; their resting real bids cancelled.\n🛡 Can't happen again: settings are now also kept in Neon, and a bot that has run before never starts on defaults — it waits with no new bets until its real settings load.`); }, 6000); }
     if (!(blob.v >= 42) && env.BOT_TEST !== '1' && blob.v >= 30) { setTimeout(async () => { saveSettings(); const c = PMU.hasKeys() ? await PMU.selfCheck() : null; say(`🟣 POLYMARKET REAL MONEY — your call 12/11 10:01 AM CT ("35$ is now in poly market… MAKE IT ALL WORK")\n✅ Built and running: same rule as real Kalshi money, on Polymarket US's 15-min crypto Up/Down markets (BTC, ETH, SOL, XRP — the ones Polymarket US lists). At 12½ min it buys the favorite at ${Math.round(CFG.LATE_MIN * 100)}–${Math.round(CFG.LATE_MAX * 100)}¢, 2 contracts at 95¢+, else 1; immediate-or-cancel at the best price; open bets ≤ 60% of the money; own 50% day stop. Every buy and result comes here.\n` + (PMU.hasKeys() ? (c ? `💰 Connected — Polymarket cash ${money(c.cur)}. First real buys at the next 12½-minute mark.` : `⚠️ Keys are set but the balance check failed — I'm on it.`) : `🔑 ONE STEP FOR YOU (keys never go through chat): polymarket.us/developer → create a key → in Render, kalshi-crypto-bot → Environment, add POLY_US_KEY_ID (the Key ID) and POLY_US_SECRET (the Secret Key) → Save. The bot restarts and starts trading by itself.`) + `\n📘 Paper on the international Polymarket keeps running alongside for comparison. /poly shows both.`); }, 14000); } // v42
     if (!(blob.v >= 41) && env.BOT_TEST !== '1' && blob.v >= 30) { setTimeout(() => { saveSettings(); say(`📘 POLYMARKET IS ON — PAPER (your call 12/11 9:05 AM CT)\n✅ Same rule as real Kalshi money: at 12½ minutes into every 15-min window, buy the favorite in each Polymarket crypto Up/Down market (BTC, ETH, SOL, XRP, DOGE, HYPE, BNB) when it's ${Math.round(CFG.LATE_MIN * 100)}–${Math.round(CFG.LATE_MAX * 100)}¢; 2 shares at 95¢+, else 1. It shares your settings, so /set latemin changes both.\n📏 Paper is graded honestly: it pays the real best ask, only takes shares actually for sale there, pays Polymarket's taker fee, and settles from Polymarket's own result.\n💵 No money moves — real Polymarket trades need a funded account and its API keys first.\n/poly shows the record any time; it's also in the 3-hour update.`); }, 13000); } // v41
     if (!(blob.v >= 40) && env.BOT_TEST !== '1' && blob.v >= 30) { CFG.LATE_MIN = 0.55; CFG.LATE_MAX = 0.99; CFG.LATE_SIDE2 = 0; CFG.LATE_AM = 0; CFG.LATE_MAXN = 2; CFG.LATE_XC = 0; setTimeout(() => { const L = lateState(); L.ch = 'm125'; L.gv = { k: 'm125', n0: L.live.n || 0, s0: L.live.sum || 0, c0: L.live.cost || 0, t: 0 }; saveSettings(); say(`🪙 ALL 15-MIN MARKETS, 24/7 — owner's call 12/6 9:34 PM ("It should be getting all 12 markets… 24 hours 7 days a week non stop")\n✅ Real money buys the leader in every open 15-min market (all 12 coins), every 15 minutes, at 12½ minutes in — up to ~864 bets a day with today's 9 open coins (1,152 when ADA/BCH/TON open).\n⚖️ Sized by the record: favorites at 95–99¢ get 2 contracts (the only price range with a real-money profit); 55–94¢ favorites get 1 contract so the bot is in every market without doubling the riskier ones.\n⏭ Only skips: a true coin flip (under 55¢), nothing left to win (over 99¢), or no market open.\n🛡 50% daily stop and hack/news pauses kept.`); }, 12000); } // v40
@@ -329,6 +347,8 @@ async function kalshiOnce(method, path, body) {
 // ~70 s and the 12½-minute Kalshi entry for that window never ran). After a timeout, Telegram calls fail fast for a short while instead of
 // each waiting 15 s; reports are queued in order and sent once Telegram answers again. Trading never waits on Telegram for long.
 let tgDownUntil = 0; const tgQueue = []; const TG_PAUSE = env.BOT_TEST === '1' ? 1500 : 30e3;
+// v43.20: Polymarket 5-min (Brad 12/13 7:24 PM CT "Run paper mode for poly market 5min markets … until you find a proven and then apply it"):
+// pm5.js paper-tests 6 rules (90/60/30 s left × 90–99¢ / 95–99¢); polyus.js (win 300) buys for real only while one is proven.
 // v43.19: live 12/13 7:12 PM — Telegram timed out again while the held messages were being sent; the one being sent was dropped. Now a message is only
 // let go once Telegram answered it (or after 5 tries), and the log says how many held messages went out.
 setInterval(async () => { let out = 0; while (tgQueue.length && Date.now() >= tgDownUntil) { const p = tgQueue[0]; const r = await tg('sendMessage', { ...p, _tries: undefined }, 0, true);
@@ -393,6 +413,8 @@ async function dbLoad() { // after the pinned settings: fill back the history th
     if (x && Array.isArray(x.otp) && !OT.state.p.length) { OT.load({ p: x.otp }); got.push(`${OT.state.p.length} open weather/sports practice bets`); }
     if (x && Array.isArray(x.schist) && !(S.sc.hist || []).length) { S.sc.hist = x.schist; got.push('calibration history'); }
     if (x && x.polyus && typeof x.polyus === 'object' && !PMU.state.all.n && !PMU.state.p.length) { PMU.load(x.polyus); got.push(`Polymarket real record (${PMU.state.all.n} bets, ${PMU.state.p.length} open)`); }
+    if (x && x.poly5 && typeof x.poly5 === 'object' && !Object.values(PM5.state.r).some(r => r.n) && !PM5.state.p.length) { PM5.load(x.poly5); got.push('Polymarket 5-min paper test'); }
+    if (x && x.polyus5 && typeof x.polyus5 === 'object' && !PMU5.state.all.n && !PMU5.state.p.length) PMU5.load(x.polyus5);
     if (x && x.poly && typeof x.poly === 'object' && !PM.state.all.n && !PM.state.p.length) { PM.load(x.poly); got.push(`Polymarket paper record (${PM.state.all.n} trades)`); }
     if (x && x.lrn && typeof x.lrn === 'object' && !(S.learn && Object.keys(S.learn).length)) { S.learn = x.lrn; got.push('research results'); }
     log('DB loaded', x ? `saved ${Math.round((Date.now() - (x.at || 0)) / 60e3)} min ago` : 'empty', got.join(', ') || '(nothing to fill)');
@@ -409,10 +431,10 @@ async function leaseCheck() { // a newer copy wrote its start time into the pinn
   else saveSettings().catch(() => {}); // an older copy overwrote the owner mark: take it back
 }
 async function pmHandOver() { // v42.9: on hand-over, pass the Polymarket records straight to the new copy (Neon 'extras' is written only every 30 min, so a restart lost recent bets and re-sent old results — live 12/11 1:17 PM)
-  if (!DB.on) return; try { await dbPut('pmhand', { at: Date.now(), from: BOOT.id, polyus: PMU.blob(), poly: PM.blob(), users: USERS.S.ready ? USERS.handBlob() : null }); log('PM HANDOVER saved', `real ${PMU.state.all.n} bets / ${PMU.state.p.length} open, paper ${PM.state.all.n}`); } catch (e) { log('PM HANDOVER save failed', e.message); } }
+  if (!DB.on) return; try { await dbPut('pmhand', { at: Date.now(), from: BOOT.id, polyus: PMU.blob(), poly: PM.blob(), poly5: PM5.blob(), polyus5: PMU5.blob(), users: USERS.S.ready ? USERS.handBlob() : null }); log('PM HANDOVER saved', `real ${PMU.state.all.n} bets / ${PMU.state.p.length} open, paper ${PM.state.all.n}`); } catch (e) { log('PM HANDOVER save failed', e.message); } }
 async function pmTakeOver() { // the new copy: take the old copy's hand-over if it was written after this copy started
   if (!DB.on) return false; try { const h = await dbGet('pmhand'); if (!h || !(Number(h.at) > BOOT.at) || h.from === BOOT.id) return false;
-    if (h.polyus) PMU.load(h.polyus); if (h.poly) PM.load(h.poly); if (h.users) await USERS.load(h.users); log('PM HANDOVER loaded', `real ${PMU.state.all.n} bets / ${PMU.state.p.length} open, paper ${PM.state.all.n}`); return true; } catch (e) { log('PM HANDOVER load failed', e.message); return false; } }
+    if (h.polyus) PMU.load(h.polyus); if (h.poly) PM.load(h.poly); if (h.poly5) PM5.load(h.poly5); if (h.polyus5) PMU5.load(h.polyus5); if (h.users) await USERS.load(h.users); log('PM HANDOVER loaded', `real ${PMU.state.all.n} bets / ${PMU.state.p.length} open, paper ${PM.state.all.n}`); return true; } catch (e) { log('PM HANDOVER load failed', e.message); return false; } }
 process.on('SIGTERM', () => { S.standby = true; log('SIGTERM', BOOT.id, '— standing down'); setTimeout(() => process.exit(0), 1500); }); // Render's shutdown signal (60 s after the new copy is live)
 const cnt = (o, k = 'count') => { const a = num(o[k + '_fp']); return a === a ? a : (num(o[k]) || 0); };
 const feeTotal = (c, p) => Math.ceil(0.07 * c * p * (1 - p) * 100 - 1e-9) / 100;
@@ -1285,7 +1307,11 @@ async function otherLive(m, side, px, name) {
 }
 const sayP = t => CFG.CLEAN === 1 ? (log('TG practice (not sent)', String(t).replace(/\n/g, ' ⏎ ').slice(0, 900)), Promise.resolve()) : say(t); // practice/test news: Telegram only when CLEAN is 0, else the log + the 3-hourly update
 const PM = poly.create({ req, log, say: t => say(t), sayP: t => sayP(t), cfg: () => CFG, money }); // Polymarket paper (Brad 12/11 9:05 AM CT): same rule as real Kalshi money, no keys, no orders
-const PMU = polyus.create({ req, log, say: t => say(t), cfg: () => CFG, money, blocked: () => orderBlock(), startFeed: true }); // v43.13: live WebSocket books (pmws.js)
+let PMU5 = null; const openOf = X => X ? X.state.p.reduce((s, x) => s + x.cost, 0) : 0;
+const PMU = polyus.create({ req, log, say: t => say(t), cfg: () => CFG, money, blocked: () => orderBlock(), startFeed: true, extraOpen: () => openOf(PMU5) });
+// v43.20: Polymarket 5-min — paper test of 6 rules (pm5.js); real 5-min buys only while one is proven (Brad 12/13 7:24 PM CT)
+const PM5 = pm5.create({ req, log, say: t => say(t), money });
+PMU5 = polyus.create({ req, log, say: t => say(t), cfg: () => CFG, money, blocked: () => orderBlock(), win: 300, match: /up or down 5m/i, tag: '[5m]', name: '5-min, proven paper rule', rule: () => PM5.rule(), extraOpen: () => openOf(PMU) }); // v43.13: live WebSocket books (pmws.js)
 const USERS = users.create({ req, log, tg, say: t => say(t), cfg: () => CFG, money, cents, label, feeTotal, d, cnt, dbGet, dbPut, blocked: () => orderBlock(), secret: env.USERS_KEY || PEM || 'test-only', publicUrl: PUBLIC_URL, polyus, base: BASE, prefix: PREFIX, test: env.BOT_TEST === '1' }); // v43 (Brad 12/11 2:06 PM CT): other people use the bot with their own Telegram + Kalshi/Polymarket accounts; Brad stays the only admin // Polymarket US REAL money (Brad 12/11 10:01 AM CT, $35 funded): same rule; keys only in Render env
 const OT = other.create({ kalshi, req, log, say: t => say(t), sayP: t => sayP(t), feeTotal, money, cents, cfg: () => CFG, save: () => saveSettings().catch(() => {}), realBuy: otherLive, quote: m => withLiveQuote(m) });
 async function flushConds() { // coins paused/cleared in the same scan share one message (one ETH drop paused all 9 coins = 18 messages on 11/25)
@@ -2058,6 +2084,8 @@ async function onUpdate(u) {
   if (env.BOT_TEST === '1' && t === '/_schist') { await say(`SCHIST ${(S.sc.hist || []).length}`); return; }
   if (env.BOT_TEST === '1' && t.startsWith('/_dbfail ')) { DB.fail = t.endsWith(' 1'); return; }
   if (env.BOT_TEST === '1' && t === '/_dbflush') { DB.wroteAt = 0; await saveSettingsNow(); await dbFlush(); return; }
+  if (env.BOT_TEST === '1' && t === '/_reloadsettings') { S.settingsReady = false; await loadSettings().catch(e => settingsRetry(e.message)); return say(`SETSTATE ready:${!!S.settingsReady} paper:${CFG.PAPER} latemin:${CFG.LATE_MIN}`); } // tests: a restart's settings read
+  if (env.BOT_TEST === '1' && t.startsWith('/_dbdel ') && DB.fake) { DB.fake.delete(t.slice(8).trim()); return; }
   if (env.BOT_TEST === '1' && t === '/_dbreload') { DB.loaded = false; lateState().sw = {}; await dbLoad(); return; } // tests: a fresh start that only has Neon's copy
   if (env.BOT_TEST === '1' && t === '/_db') { const x = DB.fake && DB.fake.has('extras') ? JSON.parse(DB.fake.get('extras')) : null; await say(`DBSTATE on:${DB.on} loaded:${DB.loaded} healthy:${dbHealthy()} sw:${!!(x && x.sw)} otp:${x ? (x.otp || []).length : -1}`); return; }
   if (env.BOT_TEST === '1' && t === '/_swgrade') { await sweepGrade(); return; }
@@ -2112,7 +2140,7 @@ async function onUpdate(u) {
   }
   if (t.startsWith('/coins')) return coverageReport();
   if (t.startsWith('/learn')) return say(calText() + '\n\n' + lanesText());
-  if (t.startsWith('/poly')) { if (PMU.hasKeys()) await PMU.balance().catch(() => {}); return say(PMU.lines() + '\n\n' + PM.lines()); }
+  if (t.startsWith('/poly')) { if (PMU.hasKeys()) await PMU.balance().catch(() => {}); return say(PMU.lines() + '\n\n' + PM5.lines() + (PMU5.state.all.n || PMU5.live() ? '\n\n🟣 5-MIN ' + PMU5.lines() : '') + '\n\n' + PM.lines()); }
   if (t.startsWith('/paper')) return say(paperText());
   if (t.startsWith('/bids')) { const r = Object.values(S.rest || {}); return say(r.length ? `📋 Resting limit bids (${money(restingCost())} reserved):\n` + r.map(o => `• ${label(o.t)} ${o.side.toUpperCase()} ${o.n} @ ${cents(o.q)} · win chance ${Math.round(o.p * 100)}%${o.filled ? ` · ${o.filled} filled` : ''}`).join('\n') : `📋 No resting bids right now. Limit bids: ${CFG.MAKER === 1 ? 'ON' : 'OFF (/set maker 1)'}`); }
   if (t.startsWith('/settings')) return say('⚙️ Current settings\n' + settingsText() + '\n\nChange one: /set trade 3\nCoins: /set coins all  (or btc,eth,sol,…)');
@@ -2363,7 +2391,7 @@ if (env.BOT_TEST !== '1') {
   setTimeout(runResearch, 3 * 60e3); setInterval(runResearch, 6 * 3600e3);
   setTimeout(pollNews, 20e3); setInterval(pollNews, 2 * 60e3);
   setTimeout(() => PMU.selfCheck().catch(() => {}), 25e3);
-  let pmBusy = false, pmReady = false; const pmTry = async () => { if (pmReady) return; if (await pmTakeOver() || Date.now() - BOOT.at > 45e3) { pmReady = true; await USERS.load(); } }; setInterval(async () => { if (pmBusy || S.standby || !S.settingsReady) return; if (!pmReady) { pmBusy = true; try { await pmTry(); } finally { pmBusy = false; } if (!pmReady) return; } pmBusy = true; try { await PMU.tick(); } catch (e) { log('POLYUS failed', e.message); } try { await PM.tick(); } catch (e) { log('POLY failed', e.message); } try { await USERS.tick(); await USERS.idle(); await USERS.flush(); } catch (e) { log('USERS failed', e.message); } finally { pmBusy = false; } }, 10e3); // Polymarket paper: buys at 12½ min, settles from Polymarket's resolution
+  let pmBusy = false, pmReady = false; const pmTry = async () => { if (pmReady) return; if (await pmTakeOver() || Date.now() - BOOT.at > 45e3) { pmReady = true; await USERS.load(); } }; setInterval(async () => { if (pmBusy || S.standby || !S.settingsReady) return; if (!pmReady) { pmBusy = true; try { await pmTry(); } finally { pmBusy = false; } if (!pmReady) return; } pmBusy = true; try { await PMU.tick(); } catch (e) { log('POLYUS failed', e.message); } try { await PMU5.tick(); } catch (e) { log('POLYUS 5m failed', e.message); } try { await PM5.tick(); } catch (e) { log('POLY5 failed', e.message); } try { await PM.tick(); } catch (e) { log('POLY failed', e.message); } try { await USERS.tick(); await USERS.idle(); await USERS.flush(); } catch (e) { log('USERS failed', e.message); } finally { pmBusy = false; } }, 10e3); // Polymarket paper: buys at 12½ min, settles from Polymarket's resolution
   let noteBusy = false, noteLast = '', cmdLast = ''; setInterval(async () => { if (noteBusy || S.standby || !S.settingsReady || !DB.on) return; noteBusy = true; // v42.8: Claude's 2-hour check reports reach Telegram through Neon (no keys leave Render)
     try { const c = await dbGet('claude_cmd'); if (c && c.id && c.id !== cmdLast && /^\/resetstop -?\d{4,15}$/.test(String(c.cmd || ''))) { cmdLast = c.id; await dbq("delete from bot_state where k = 'claude_cmd'"); const r = await USERS.admin('/resetstop', c.cmd); await say('🤖 Claude (on your request): ' + r); } } catch (e) { log('CMD failed', e.message); } // v43.8: the only command Claude can send is /resetstop (Brad 12/11 10:13 PM: "Reset jerms stop now")
     try { const n = await dbGet('claude_note'); if (n && n.id && n.text && n.id !== noteLast) { noteLast = n.id; await dbq("delete from bot_state where k = 'claude_note'"); await say('🤖 COO CHECK (Claude)\n' + String(n.text).slice(0, 3500)); } }

@@ -73,7 +73,7 @@ function wsConnect(url, headers, { onOpen = () => {}, onText = () => {}, onClose
 // ---- the book feed ----
 // One feed for the whole process (the owner's keys sign it); every Polymarket instance (owner + users) reads the same public books.
 function createFeed({ url = 'wss://api.polymarket.us/v1/ws/markets', sign, log = () => {}, now = () => Date.now(), connect = wsConnect, timers = { setTimeout, clearTimeout, setInterval, clearInterval } }) {
-  const F = { books: new Map(), want: new Set(), subbed: new Set(), lastMsg: 0, openAt: 0, conn: null, tries: 0, msgs: 0, reqN: 0, firstLogged: false, stopped: false };
+  const F = { books: new Map(), want: new Set(), wantAt: new Map(), subbed: new Set(), lastMsg: 0, openAt: 0, conn: null, tries: 0, msgs: 0, reqN: 0, firstLogged: false, stopped: false };
   let pingT = null, retryT = null;
   const subscribe = slugs => { if (!F.conn || !F.conn.open || !slugs.length) return; F.reqN++;
     F.conn.send(JSON.stringify({ subscribe: { requestId: `md-${F.reqN}`, subscriptionType: 'SUBSCRIPTION_TYPE_MARKET_DATA', marketSlugs: slugs } }));
@@ -110,9 +110,12 @@ function createFeed({ url = 'wss://api.polymarket.us/v1/ws/markets', sign, log =
     start() { if (!sign) return; start(); if (!pingT) pingT = timers.setInterval(() => { if (F.conn && F.conn.open) { F.conn.ping(); if (now() - F.lastMsg > 45e3) { log('POLYUS FEED silent 45 s — reconnecting'); F.conn.close(); } } }, 10e3); },
     stop() { F.stopped = true; if (pingT) timers.clearInterval(pingT); if (retryT) timers.clearTimeout(retryT); if (F.conn) F.conn.close(); },
     want(slugs) { // the markets the bot is about to trade; a fresh connection when the subscription list grows stale
-      const fresh = slugs.filter(s => !F.want.has(s)); if (!fresh.length) return;
+      const fresh = slugs.filter(s => !F.want.has(s)); for (const s of slugs) F.wantAt.set(s, now()); if (!fresh.length) return;
       for (const s of fresh) F.want.add(s);
-      if (F.want.size > 24) { const keep = new Set(slugs); for (const s of F.want) if (!keep.has(s)) { F.want.delete(s); F.books.delete(s); } if (F.conn && F.conn.open) { F.conn.close(); return; } }
+      // v43.20: the 5-min paper test also asks for books, so the list grows faster — when trimming, keep every market asked for in the
+      // last 20 min (the 15-min markets being traded), and never reconnect inside the real 15-min buying seconds (90–220 s left)
+      const left15 = 900 - Math.floor(now() / 1000) % 900;
+      if (F.want.size > 32 && !(left15 <= 220 && left15 >= 90)) { const keep = new Set(slugs); for (const s of F.want) if (!keep.has(s) && !(now() - (F.wantAt.get(s) || 0) < 20 * 60e3)) { F.want.delete(s); F.wantAt.delete(s); F.books.delete(s); } if (F.conn && F.conn.open) { F.conn.close(); return; } }
       subscribe(fresh);
     },
     book(slug) { if (!healthy()) return null; const b = F.books.get(slug); return b ? { ...b } : null; }, // only while the connection is alive

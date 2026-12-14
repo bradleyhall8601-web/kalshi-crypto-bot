@@ -46,8 +46,12 @@ let FEED = null; // live WebSocket books (pmws.js), started by the owner's insta
 const sane = b => b && b.bid > 0 && b.ask > 0 && b.bid < b.ask && b.ask - b.bid <= 0.1 && (!b.state || b.state === 'MARKET_STATE_OPEN') ? b : null;
 const GCACHE = new Map(); // shared by every Polymarket instance (the owner's and each user's): public gateway reads are answered once for all
 const GTTL = u => /\/book$/.test(u) ? 5e3 : /\/settlement$/.test(u) ? 30e3 : /\/v1\/markets\?/.test(u) ? 20e3 : 0;
-function create({ req: req0, log = () => {}, say = async () => {}, cfg = () => ({}), money = x => '$' + x.toFixed(2), env = process.env, now = () => Date.now(), blocked = () => null, startFeed = false, feed = undefined }) {
+function create({ req: req0, log: log0 = () => {}, win = WIN, match = /up or down 15m/i, tag = '', name = '12½-minute, same rule as Kalshi', rule = null, extraOpen = () => 0, say = async () => {}, cfg = () => ({}), money = x => '$' + x.toFixed(2), env = process.env, now = () => Date.now(), blocked = () => null, startFeed = false, feed = undefined }) {
   const sign = signer(env.POLY_US_KEY_ID, env.POLY_US_SECRET);
+  // v43.20: the same code also runs the 5-min markets (win 300) once a 5-min paper rule is proven — `rule()` then gives its entry seconds and
+  // price band (inside the shared latemin/latemax), and returns null while nothing is proven (no real 5-min buys at all)
+  const log = tag ? (...a) => log0(tag, ...a) : log0, W = win, R = () => (rule ? rule() : null), mins = Math.round(W / 60);
+  const EMAX = () => (rule ? (R() || { emax: 0 }).emax : ENTRY_MAX), EMIN = () => (rule ? (R() || { emin: 0 }).emin : ENTRY_MIN);
   if (feed !== undefined) FEED = feed; else if (startFeed && sign && env.BOT_TEST !== '1' && !FEED) { FEED = pmws.createFeed({ sign, log }); FEED.start(); }
   const fbook = slug => FEED ? sane(FEED.book(slug)) : null;
   const pause = ms => (env.BOT_TEST === '1' || ms <= 0) ? Promise.resolve() : new Promise(r => setTimeout(r, ms));
@@ -60,7 +64,7 @@ function create({ req: req0, log = () => {}, say = async () => {}, cfg = () => (
   let errAt = 0;
   const err = (what, e) => { state.last = { at: now(), what, msg: String(e && e.message || e).replace(/X-PM-[A-Za-z-]+:[^,}]*/g, '').replace(/Headers\.append:.*$/s, 'a request header was invalid (value hidden)').replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f-]{4,}/gi, '[key id]').slice(0, 160) }; if (now() - errAt > 60e3) { errAt = now(); log('POLYUS failed', what, state.last.msg); } };
   const auth = async (method, path, body) => req(API + path, { method, body, headers: { ...sign(method, path.split('?')[0]), 'Idempotency-Key': crypto.randomUUID() } });
-  const on = () => !!sign && Number(cfg().POLY_LIVE) !== 0;
+  const on = () => !!sign && Number(cfg().POLY_LIVE) !== 0 && (!rule || !!R());
 
   async function balance() { const r = await auth('GET', '/v1/account/balances'); const b = (r.balances || [])[0] || {}; state.cash = { cur: Number(b.currentBalance), bp: Number(b.buyingPower), at: now() }; return state.cash; }
 
@@ -70,12 +74,12 @@ function create({ req: req0, log = () => {}, say = async () => {}, cfg = () => (
     // live 12/11: endDate is 30 min after the window closes; the window itself is assetPriceTerms.windowStart/windowEnd (gameStartTime = start)
     const q = `active=true&closed=false&limit=100&endDateMin=${new Date((close - 60) * 1000).toISOString()}&endDateMax=${new Date((close + 40 * 60) * 1000).toISOString()}`;
     const r = await req(`${GW}/v1/markets?${q}`); const list = Array.isArray(r) ? r : (r.markets || r.data || []);
-    const closeOf = m => { const t = m.assetPriceTerms || {}; const we = Date.parse(t.windowEnd); if (we) return we / 1000; const gs = Date.parse(m.gameStartTime); if (gs) return gs / 1000 + WIN; return Date.parse(m.endDate) / 1000 - 1800; };
-    return list.filter(m => /up or down 15m/i.test(m.question || '') && /^cpc/i.test(m.slug || '') && Math.abs(closeOf(m) - close) <= 60);
+    const closeOf = m => { const t = m.assetPriceTerms || {}; const we = Date.parse(t.windowEnd); if (we) return we / 1000; const gs = Date.parse(m.gameStartTime); if (gs) return gs / 1000 + W; return Date.parse(m.endDate) / 1000 - 1800; };
+    return list.filter(m => match.test(m.question || '') && /^cpc/i.test(m.slug || '') && Math.abs(closeOf(m) - close) <= 60);
   }
 
   async function enter(m, close) {
-    const C = cfg(), lo = Number(C.LATE_MIN) || 0.9, hi = Number(C.LATE_MAX) || 0.99, maxN = (C.LATE_MAXN | 0) || 2, slug = m.slug, coin = String(m.question).split(' ')[0].toUpperCase();
+    const C = cfg(), RR = R(), lo = Math.max(Number(C.LATE_MIN) || 0.9, RR ? RR.lo : 0), hi = Math.min(Number(C.LATE_MAX) || 0.99, RR ? RR.hi : 1), maxN = (C.LATE_MAXN | 0) || 2, slug = m.slug, coin = String(m.question).split(' ')[0].toUpperCase();
     state.done[slug] = now();
     // v43.14: live 12/12 4:27 PM the REST book (and its 20 s shared cache) showed SOL 93/94¢ while the live feed showed 96/98¢ — the IOC at
     // the REST price expired and the feed's price was right. So the live feed is the primary book; REST only when the feed has nothing.
@@ -98,7 +102,7 @@ function create({ req: req0, log = () => {}, say = async () => {}, cfg = () => (
     if (px > hi) return log('POLYUS skip', slug, px, `over ${Math.round(hi * 100)}¢`);
     let n = px >= 0.95 ? maxN : 1; n = Math.min(n, Math.floor(size)); if (n < 1) return log('POLYUS skip', slug, px, 'nobody offering a full contract');
     const cash = state.cash && now() - state.cash.at < 120e3 ? state.cash : await balance(); rollDay(cash.cur);
-    const open = state.p.reduce((s, x) => s + x.cost, 0), money0 = cash.bp + open;
+    const open = state.p.reduce((s, x) => s + x.cost, 0) + (Number(extraOpen()) || 0), money0 = cash.bp + open;
     while (n > 0 && open + n * px + fee(n, px) > 0.6 * money0) n--;
     if (n < 1 || n * px + fee(n, px) > cash.bp - 0.5) return log('POLYUS skip', slug, 'room', r2(cash.bp), 'open', r2(open));
     const why = blocked(); if (why) return log('POLYUS skip', slug, why);
@@ -139,7 +143,7 @@ function create({ req: req0, log = () => {}, say = async () => {}, cfg = () => (
   }
 
   async function settle() {
-    const left = WIN - Math.floor(now() / 1000) % WIN; if (left <= ENTRY_MAX + 5 && left >= ENTRY_MIN - 5) return []; // keep the gateway's rate limit for the buys
+    const left = W - Math.floor(now() / 1000) % W; if (left <= EMAX() + 5 && left >= EMIN() - 5) return []; // keep the gateway's rate limit for the buys
     const due = state.p.filter(x => now() > x.c + 60e3 && !(x.nx > now())); if (!due.length) return [];
     for (const x of due) x.nx = now() + 45e3; // ask again at most every 45 s per bet (live 12/11: polling every 10 s drew 429s)
     const out = [];
@@ -152,28 +156,28 @@ function create({ req: req0, log = () => {}, say = async () => {}, cfg = () => (
     if (out.length) {
       const A = state.all, D = state.day;
       log('POLYUS RECORD', `n=${A.n} w=${A.w} sum=${A.sum} | 95+ n=${state.hi.n} sum=${state.hi.sum} | 90-94 n=${state.lo.n} sum=${state.lo.sum}`);
-      await say(`🟣 POLYMARKET RESULTS (real)\n${out.map(x => `${x.won ? '✅' : '❌'} ${x.coin} ${ctTime(x.c - WIN * 1000)} ${x.up ? 'UP' : 'DOWN'} ${x.n} @ ${Math.round(x.px * 1000) / 10}¢ ${x.pl >= 0 ? '+' : '−'}${money(Math.abs(x.pl))}`).join('\n')}\n📊 Today ${D.w}W·${D.n - D.w}L ${D.sum >= 0 ? '+' : '−'}${money(Math.abs(D.sum))} · all ${A.n} bets ${A.sum >= 0 ? '+' : '−'}${money(Math.abs(A.sum))}`);
+      await say(`🟣 POLYMARKET RESULTS (real${tag ? ' ' + mins + '-min' : ''})\n${out.map(x => `${x.won ? '✅' : '❌'} ${x.coin} ${ctTime(x.c - W * 1000)} ${x.up ? 'UP' : 'DOWN'} ${x.n} @ ${Math.round(x.px * 1000) / 10}¢ ${x.pl >= 0 ? '+' : '−'}${money(Math.abs(x.pl))}`).join('\n')}\n📊 Today ${D.w}W·${D.n - D.w}L ${D.sum >= 0 ? '+' : '−'}${money(Math.abs(D.sum))} · all ${A.n} bets ${A.sum >= 0 ? '+' : '−'}${money(Math.abs(A.sum))}`);
     }
     return out;
   }
 
   async function tick() {
-    if (!on()) return;
-    const t = Math.floor(now() / 1000), start = Math.floor(t / WIN) * WIN, close = start + WIN, left = close - t;
-    if (FEED && left <= ENTRY_MAX + 60 && left > ENTRY_MIN && !state.done[`f${start}`]) { state.done[`f${start}`] = now(); try { FEED.want((await markets(close)).map(m => m.slug)); } catch (e) { err('feed markets', e); } } // subscribe a minute before buying
-    if (left <= ENTRY_MAX && left >= ENTRY_MIN && !state.done[`w${start}`]) {
+    if (!on()) { if (rule && state.p.length) await settle(); return; } // a 5-min rule that stops being proven still settles its open bets
+    const t = Math.floor(now() / 1000), start = Math.floor(t / W) * W, close = start + W, left = close - t, EX = EMAX(), EN = EMIN();
+    if (FEED && left <= EX + 60 && left > EN && !state.done[`f${start}`]) { state.done[`f${start}`] = now(); try { FEED.want((await markets(close)).map(m => m.slug)); } catch (e) { err('feed markets', e); } } // subscribe a minute before buying
+    if (left <= EX && left >= EN && !state.done[`w${start}`]) {
       state.done[`w${start}`] = now();
       if (state.day.stopped && state.day.k === ctDay(now())) log('POLYUS skip window — day stop');
       else {
         let list = []; try { list = await markets(close); } catch (e) { err('markets', e); }
-        if (!list.length) log('POLYUS no 15-min crypto markets found closing', new Date(close * 1000).toISOString());
+        if (!list.length) log('POLYUS no ' + mins + '-min crypto markets found closing', new Date(close * 1000).toISOString());
         const bought = [];
         const again = [];
         for (const m of list) { if (state.done[m.slug]) continue; await pause(800); try { const p = await enter(m, close); if (p && p.slug) bought.push(p); } catch (e) { err(`entry ${m.slug}`, e); if (/-> 429/.test(e.message)) again.push(m); } }
         for (const m of again) { // live 12/11 6–8 PM: the gateway's rate limit still cost ~1 coin a window — one more try a few seconds later, inside the buying seconds
-          await pause(5000); const left2 = close - Math.floor(now() / 1000); if (left2 < ENTRY_MIN) break;
+          await pause(5000); const left2 = close - Math.floor(now() / 1000); if (left2 < EN) break;
           delete state.done[m.slug]; try { const p = await enter(m, close); if (p && p.slug) bought.push(p); log('POLYUS retried after rate limit', m.slug, p && p.slug ? 'bought' : 'no buy'); } catch (e) { err(`entry retry ${m.slug}`, e); } }
-        if (bought.length) await say(`🟣 POLYMARKET REAL BUY (12½-minute, same rule as Kalshi)\n${bought.map(x => `${x.up ? '⬆️' : '⬇️'} ${x.coin} 15-min · ${ctTime(x.c - WIN * 1000)} · ${x.n} ${x.up ? 'UP' : 'DOWN'} @ ${Math.round(x.px * 1000) / 10}¢ = ${money(x.cost)}`).join('\n')}`);
+        if (bought.length) await say(`🟣 POLYMARKET REAL BUY (${name})\n${bought.map(x => `${x.up ? '⬆️' : '⬇️'} ${x.coin} ${mins}-min · ${ctTime(x.c - W * 1000)} · ${x.n} ${x.up ? 'UP' : 'DOWN'} @ ${Math.round(x.px * 1000) / 10}¢ = ${money(x.cost)}`).join('\n')}`);
       }
     }
     for (const [k, at] of Object.entries(state.done)) if (now() - at > 2 * 3600e3) delete state.done[k];
@@ -201,4 +205,5 @@ function secretShape(secretB64) { // length facts + whether a 64-byte secret's s
   if (raw.length >= 64) { try { const k = crypto.createPrivateKey({ key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), raw.subarray(0, 32)]), format: 'der', type: 'pkcs8' }); pubOk = crypto.createPublicKey(k).export({ format: 'der', type: 'spki' }).subarray(12).equals(raw.subarray(32, 64)) ? 'yes' : 'NO — the secret was changed or mis-copied'; } catch (e) { pubOk = 'error'; } }
   return `secret ${sec.length} chars → ${raw.length} bytes; halves match: ${pubOk}`;
 }
-module.exports = { create, signer, keyProblem, secretShape, bookOf, fee, feedState: () => FEED && FEED.state };
+const feedBook = slug => FEED ? sane(FEED.book(slug)) : null, feedRaw = slug => FEED && FEED.healthy() ? FEED.book(slug) : null, feedWant = slugs => { if (FEED && slugs.length) FEED.want(slugs); };
+module.exports = { create, signer, keyProblem, secretShape, bookOf, fee, feedBook, feedRaw, feedWant, GW, feedState: () => FEED && FEED.state };
