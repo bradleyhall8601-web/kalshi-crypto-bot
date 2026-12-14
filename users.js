@@ -122,7 +122,7 @@ function create(o) {
     }
     const old = (() => { try { return u.enc ? dec(u.enc) : {}; } catch (e) { return {}; } })();
     u.enc = enc({ ...old, ...creds }); u.has = { k: !!(creds.kid || old.kid), p: !!(creds.pid || old.pid) }; delete u.tok; delete u.relink;
-    const first = u.status !== 'active'; u.status = 'active'; u.linkedAt = now(); if (first) u.paused = false;
+    const first = u.status !== 'active'; u.status = 'active'; u.linkedAt = now(); if (!u.since) u.since = u.linkedAt; if (first) u.paused = false;
     unlock(u); dirty(); await save(true);
     ulog(u, 'linked', got.map(x => x.split(' (')[0]).join(' + '));
     out(200, page('Linked ✅', `<p>Linked: ${esc(got.join(', '))}. You can close this page.</p><p>The bot starts with the next 15-minute window and reports every buy and result in Telegram. Send /status there any time, or /pause to stop.</p>`));
@@ -204,6 +204,24 @@ function create(o) {
     for (const u of Object.values(U)) { const b = u.buf; if (!b || !b.length) continue; u.buf = [];
       await send(u.id, `🟢 BOUGHT (12½-minute rule)\n${b.map(p => `${p.side === 'yes' ? '⬆️' : '⬇️'} ${label(p.t).replace(/ ≥ \$[\d,.]+/, '')} · ${p.n} ${p.side.toUpperCase()} @ ${cents(p.px)} = ${money(p.cost)} · win +${money(p.n - p.cost)}`).join('\n')}`); }
   }
+  // v43.24 (Brad 12/14 12:38 PM CT: "the users shall have a message that let them know their all time account funds, positive or negative
+  // and must be true, that shall be the same as mine"): realized profit straight from THEIR Kalshi settlements since they joined — payouts
+  // minus what the positions cost minus fees, the same formula as the owner's 'all-time' (winning contracts pay $1 if Kalshi's revenue is blank)
+  async function kAllTime(u, fresh = false) {
+    const L = live[u.id]; if (!L || !L.k) return null;
+    const A = u.KA = u.KA || {}; if (!fresh && A.at && now() - A.at < 4 * 60e3) return A;
+    const since = Math.floor((u.since || u.linkedAt || 0) / 1000); let cursor = '', tot = 0, n = 0, pages = 0; const seen = new Set();
+    do { const r = await L.k.call('GET', `/portfolio/settlements?limit=200&min_ts=${since}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+      for (const x of r.settlements || []) { const res = String(x.market_result || x.result || '').toLowerCase(); let rev = d(x, 'revenue'); const win = res === 'yes' ? cnt(x, 'yes_count') : res === 'no' ? cnt(x, 'no_count') : 0;
+        if (!(rev > 0) && win > 0) rev = win; if (!(rev === rev)) rev = 0; seen.add(x.ticker || x.market_ticker); tot += rev - (d(x, 'yes_total_cost') || 0) - (d(x, 'no_total_cost') || 0) - (d(x, 'fee_cost') || 0); n++; }
+      cursor = r.cursor || ''; } while (cursor && ++pages < 50);
+    A.v = r2(tot); A.n = n; A.at = now(); dirty(); return { ...A, seen };
+  }
+  const sinceTxt = u => new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', month: 'numeric', day: 'numeric' }).format(new Date(u.since || u.linkedAt || now()));
+  async function allTimeLine(u, out = []) { let A = null; try { A = await kAllTime(u, true); } catch (e) { ulog(u, 'all-time read failed', hide(e)); }
+    if (!A) return `all ${u.K.all.n} bets ${sgn(u.K.all.sum)}`;
+    const late = A.seen ? out.filter(x => !A.seen.has(x.t)).reduce((a, x) => a + x.pl, 0) : 0; // just settled, not on Kalshi's settlement list yet
+    return `all-time ${sgn(r2(A.v + late))} (your Kalshi account since ${sinceTxt(u)})`; }
   async function kSettle(u) {
     const L = live[u.id], K = u.K; if (!L || !L.k || !K || !K.pos.length) return;
     const out = [];
@@ -218,7 +236,7 @@ function create(o) {
     if (!out.length) return; dirty();
     const D = K.day;
     let stop = ''; if (!D.stopped && D.start > 0 && (D.sum - (D.off || 0)) <= -uStop(u) * D.start) { D.stopped = true; stop = `\n🛑 Day stop: down ${money(-D.sum)} today (${Math.round(uStop(u) * 100)}% of the day's start). No more buys until midnight CT.`; }
-    await send(u.id, `🧾 RESULTS\n${out.map(x => `${x.won ? '✅' : '❌'} ${label(x.t).replace(/ ≥ \$[\d,.]+/, '')} ${x.side.toUpperCase()} @ ${cents(x.px)} ${sgn(x.pl)}`).join('\n')}\n📊 Today ${D.w}W·${D.n - D.w}L ${sgn(D.sum)} · all ${K.all.n} bets ${sgn(K.all.sum)}${stop}`);
+    await send(u.id, `🧾 RESULTS\n${out.map(x => `${x.won ? '✅' : '❌'} ${label(x.t).replace(/ ≥ \$[\d,.]+/, '')} ${x.side.toUpperCase()} @ ${cents(x.px)} ${sgn(x.pl)}`).join('\n')}\n📊 Account today ${D.w}W·${D.n - D.w}L ${sgn(D.sum)} · ${await allTimeLine(u, out)}${stop}`);
     ulog(u, 'RESULTS', out.length, 'today', D.n, D.sum);
   }
   let busy = false;
@@ -228,7 +246,10 @@ function create(o) {
       for (const u of Object.values(U)) { if (u.status !== 'active') continue; const L = live[u.id]; if (!L) continue;
         if (L.pm && !u.paused && !S.off) { try { await L.pm.tick(); } catch (e) { ulog(u, 'Polymarket failed', hide(e)); } }
         else if (L.pm) { try { await L.pm.settle(); } catch (e) { /* retried next tick */ } }
-        try { await kSettle(u); } catch (e) { ulog(u, 'settle failed', hide(e)); } }
+        try { await kSettle(u); } catch (e) { ulog(u, 'settle failed', hide(e)); }
+        const l15 = 900 - Math.floor(now() / 1000) % 900; // one-time all-time notice (v43.24), never during the buying seconds
+        if (!u.atNote && L.k && !(l15 <= 220 && l15 >= 90)) { try { const A = await kAllTime(u, true); u.atNote = 1; dirty();
+          await send(u.id, `📊 YOUR ACCOUNT ALL-TIME\nYour Kalshi account since you joined (${sinceTxt(u)}): ${sgn(A.v)} over ${A.n} settled bet${A.n === 1 ? '' : 's'} — real profit/loss, straight from Kalshi's records (payouts minus cost and fees).\nFrom now on every 🧾 RESULTS message ends with your all-time, the same as the owner's.`); ulog(u, 'ALLTIME note', A.n, A.v); } catch (e) { ulog(u, 'all-time read failed', hide(e)); } } }
       for (const [id, L] of Object.entries(live)) if (L.pm) { const j = JSON.stringify(L.pm.blob()); if (j !== L.pj) { if (L.pj !== undefined) dirty(); L.pj = j; } } // Polymarket state changes inside the module
       if (S.dirty && now() - S.savedAt > (test ? 0 : 15 * 60e3)) await save(); // Neon free plan: few writes (restarts hand users over directly)
     } finally { busy = false; }
