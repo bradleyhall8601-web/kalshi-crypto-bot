@@ -46,6 +46,19 @@ let FEED = null; // live WebSocket books (pmws.js), started by the owner's insta
 const sane = b => b && b.bid > 0 && b.ask > 0 && b.bid < b.ask && b.ask - b.bid <= 0.1 && (!b.state || b.state === 'MARKET_STATE_OPEN') ? b : null;
 const GCACHE = new Map(); // shared by every Polymarket instance (the owner's and each user's): public gateway reads are answered once for all
 const GTTL = u => /\/book$/.test(u) ? 5e3 : /\/settlement$/.test(u) ? 30e3 : /\/v1\/markets\?/.test(u) ? 20e3 : 0;
+// v43.25: one settlement read per market for the owner AND every user (they hold the same markets). Live 12/14 the owner's and Viri's copies
+// each polled every bet's settlement every 45 s across 8 coins; the 429s delayed results and spilled onto real entries (owner HYPE 12:27,
+// DOGE 12:42). A settled result is final and shared; "not yet" is shared for 40 s; after a 429 settlement reads pause 20 s (buys don't).
+const SETL = new Map(); let GW_COOL = 0;
+async function settlementOf(slug, req, now) {
+  const c = SETL.get(slug), t = now();
+  if (c && (c.v === 0 || c.v === 1)) return c.v;
+  if ((c && t - c.at < 40e3) || t < GW_COOL) return null;
+  SETL.set(slug, { v: null, at: t }); if (SETL.size > 3000) for (const k of [...SETL.keys()].slice(0, 1000)) SETL.delete(k);
+  try { const s = await req(`${GW}/v1/markets/${slug}/settlement`, { noRetry: true }), // no 1.5/3/4.5 s retries on a 429: they only add to the overload
+       v = Number(s && s.settlement), ok = v === 0 || v === 1; SETL.set(slug, { v: ok ? v : null, at: t }); return ok ? v : null; }
+  catch (e) { if (/-> 404/.test(e.message)) return null; if (/-> 429/.test(e.message)) GW_COOL = t + 20e3; throw e; }
+}
 function create({ req: req0, log: log0 = () => {}, win = WIN, match = /up or down 15m/i, tag = '', name = '12½-minute, same rule as Kalshi', rule = null, extraOpen = () => 0, say = async () => {}, cfg = () => ({}), money = x => '$' + x.toFixed(2), env = process.env, now = () => Date.now(), blocked = () => null, startFeed = false, feed = undefined }) {
   const sign = signer(env.POLY_US_KEY_ID, env.POLY_US_SECRET);
   // v43.20: the same code also runs the 5-min markets (win 300) once a 5-min paper rule is proven — `rule()` then gives its entry seconds and
@@ -149,9 +162,10 @@ function create({ req: req0, log: log0 = () => {}, win = WIN, match = /up or dow
     const out = [];
     for (const pos of due) {
       try {
-        const s = await req(`${GW}/v1/markets/${pos.slug}/settlement`); const v = Number(s && s.settlement);
+        const v = await settlementOf(pos.slug, req, now);
         if (v === 1 || v === 0) { out.push(book(pos, v === 1)); state.p = state.p.filter(x => x !== pos); }
-      } catch (e) { if (!/-> 404/.test(e.message)) err(`settle ${pos.slug}`, e); else if (now() > pos.c + 6 * 3600e3) { state.p = state.p.filter(x => x !== pos); log('POLYUS no settlement after 6 h — dropped from the tally', pos.slug); } }
+        else if (now() > pos.c + 6 * 3600e3) { state.p = state.p.filter(x => x !== pos); log('POLYUS no settlement after 6 h — dropped from the tally', pos.slug); }
+      } catch (e) { err(`settle ${pos.slug}`, e); }
     }
     if (out.length) {
       const A = state.all, D = state.day;
@@ -206,4 +220,4 @@ function secretShape(secretB64) { // length facts + whether a 64-byte secret's s
   return `secret ${sec.length} chars → ${raw.length} bytes; halves match: ${pubOk}`;
 }
 const feedBook = slug => FEED ? sane(FEED.book(slug)) : null, feedRaw = slug => FEED && FEED.healthy() ? FEED.book(slug) : null, feedWant = slugs => { if (FEED && slugs.length) FEED.want(slugs); };
-module.exports = { create, signer, keyProblem, secretShape, bookOf, fee, feedBook, feedRaw, feedWant, GW, feedState: () => FEED && FEED.state };
+module.exports = { _resetSettle: () => { SETL.clear(); GW_COOL = 0; }, create, signer, keyProblem, secretShape, bookOf, fee, feedBook, feedRaw, feedWant, GW, feedState: () => FEED && FEED.state };
