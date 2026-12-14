@@ -26,11 +26,10 @@ function stats(R) { // lb = profit per contract if the true win rate were at the
 }
 const passes = s => s.n >= PROOF.n && s.avg >= PROOF.avg && s.lb > 0;
 
-function create({ req, log = () => {}, say = async () => {}, now = () => Date.now(), money = x => '$' + x.toFixed(2) }) {
+function create({ req, log = () => {}, say = async () => {}, now = () => Date.now(), money = x => '$' + x.toFixed(2), feed = { book: polyus.feedBook, raw: polyus.feedRaw } }) {
   const P = polyus.create({ req, log, win: W, match: /up or down 5m/i, tag: '[5m paper]', rule: () => null, env: { BOT_TEST: process.env.BOT_TEST }, cfg: () => ({}), now });
   const state = { r: {}, p: [], done: {}, mk: {}, seen: null, proven: '', back: 0 };
   for (const R of RULES) state.r[R.id] = rec();
-  const busy15 = () => { const l = 900 - Math.floor(now() / 1000) % 900; return l <= 220 && l >= 90; }; // the real 15-min buying seconds
 
   async function list(start, close) {
     if (state.mk[start]) return state.mk[start];
@@ -41,11 +40,12 @@ function create({ req, log = () => {}, say = async () => {}, now = () => Date.no
   }
 
   async function bookFor(slug) {
-    const raw = polyus.feedRaw(slug);
+    const raw = feed.raw(slug);
     if (raw && (!raw.state || raw.state === 'MARKET_STATE_OPEN') && ((raw.bid >= 0.98 && !(raw.ask > 0)) || (raw.ask > 0 && raw.ask <= 0.02 && !(raw.bid > 0)))) return { over99: true };
-    const B = polyus.feedBook(slug); if (B) return B;
-    if (busy15()) return null; // never spend the gateway's rate limit while real money is buying
-    return polyus.bookOf(await req(`${GW}/v1/markets/${slug}/book`));
+    // v43.23: paper reads the live feed only — never the gateway's REST book. Live 12/14 11:19 AM–11:45 AM Polymarket added DOGE, HYPE, ZEC
+    // and BNB; those books weren't on the feed, the paper test fell back to REST every 30 s and the 429s spilled onto real entries and
+    // settlements (owner ZEC 11:42, Viri DOGE 11:27 and 11:43 missed). No feed book = no paper snapshot for that coin.
+    return feed.book(slug) || null;
   }
 
   async function snap(start, close, E) {

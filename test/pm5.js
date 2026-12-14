@@ -33,7 +33,9 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
     throw new Error('unexpected ' + url); };
 
   console.log('\n1. Paper snapshot with 90 s left');
-  const P = pm5.create({ req, now: () => T, say: async t => said.push(t), log: (...a) => logs.push(a.join(' ')) });
+  const fbook = slug => books[slug] ? polyus.bookOf({ marketData: { marketSlug: slug, state: 'MARKET_STATE_OPEN', ...books[slug] } }) : null;
+  const feed = { book: fbook, raw: slug => { const B = fbook(slug); return B ? { bid: B.bid, ask: B.ask, state: 'MARKET_STATE_OPEN' } : null; } };
+  const P = pm5.create({ req, feed, now: () => T, say: async t => said.push(t), log: (...a) => logs.push(a.join(' ')) });
   await P.tick();
   const by = id => P.state.p.filter(x => x.rid === id).map(x => x.coin).sort().join();
   ok(by('90s-90') === 'BTC,ETH' && by('90s-95') === 'BTC', 'BTC Up 97¢ → both 90s rules; ETH Down 93¢ → 90–99 rule only', JSON.stringify(P.state.p));
@@ -42,7 +44,7 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
   ok(logs.some(l => /POLY5 markets 4 found/.test(l)), 'logs what 5-min markets it found', logs.join('\n'));
   const n0 = P.state.p.length; await P.tick(); ok(P.state.p.length === n0, 'one snapshot per rule time per window');
   T = (CLOSE - 55) * 1000; await P.tick(); ok(by('60s-90') === 'BTC,ETH', '60 s rule recorded at 55 s left');
-  ok(orders.length === 0, 'paper never places an order');
+  ok(orders.length === 0 && reads === 0, 'paper never places an order and never reads a REST book');
 
   console.log('\n2. Grading on the settlement');
   settle['cpc-btc-updown-5m-a'] = 1; settle['cpceth-eth-updown-5m-a'] = 1; // BTC Up won; ETH Down lost
@@ -102,7 +104,7 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
     const S2 = s + 600, C3 = S2 + 300; let T2 = (C3 - 90) * 1000; void Tq;
     for (const m of M) { m.slug = m.slug.replace(/-d$/, '-e'); m.assetPriceTerms = { windowStart: iso(S2), windowEnd: iso(S2 + 300) }; books[m.slug] = books[m.slug.replace(/-e$/, '-a')]; }
     const r0 = reads; const P3 = pm5.create({ req, now: () => T2, log: () => {} }); await P3.tick();
-    ok(reads === r0 && P3.state.p.length === 0, 'no REST book reads while the real 15-min is buying (feed only)', `reads ${reads - r0}`); }
+    ok(reads === r0 && P3.state.p.length === 0, 'paper never reads REST books — no live-feed book, no paper snapshot', `reads ${reads - r0}`); }
 
   console.log(`\nRESULT: ${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });
