@@ -22,11 +22,11 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
     'cpcxrp-xrp-updown-5m-a': { bids: [lv(0.995, 30)], offers: [lv(0.996, 30)] }, // over 99¢ → no rule
     'cpc-btc-updown-15m-a': { bids: [lv(0.96, 30)], offers: [lv(0.97, 30)] },
   };
-  const settle = {}, orders = [], said = [], logs = []; let cash = 35, reads = 0;
+  const settle = {}, orders = [], said = [], logs = []; let cash = 35, reads = 0, sreads = 0;
   const req = async (url, o = {}) => {
     if (url.includes('/v1/markets?')) return { markets: M };
     let m = url.match(/\/v1\/markets\/([^/]+)\/book$/); if (m) { reads++; return { marketData: { marketSlug: m[1], state: 'MARKET_STATE_OPEN', ...(books[m[1]] || {}) } }; }
-    m = url.match(/\/v1\/markets\/([^/]+)\/settlement$/); if (m) { if (!(m[1] in settle)) throw new Error('GET -> 404: not settled'); return { settlement: settle[m[1]] }; }
+    m = url.match(/\/v1\/markets\/([^/]+)\/settlement$/); if (m) { sreads++; if (!(m[1] in settle)) throw new Error('GET -> 404: not settled'); return { settlement: settle[m[1]] }; }
     if (url.endsWith('/v1/account/balances')) return { balances: [{ currentBalance: cash, buyingPower: cash }] };
     if (url.endsWith('/v2/orders')) { orders.push(o.body); const q = Number(o.body.quantity), bk = books[o.body.marketSlug], best = o.body.side === 'BID' ? Number(bk.offers[0].px.value) : Number(bk.bids[0].px.value);
       return { id: 'o' + orders.length, executions: [{ lastShares: String(q), order: { cumQuantity: String(q), avgPx: { value: String(best) }, state: 'ORDER_STATE_FILLED' } }] }; }
@@ -48,15 +48,15 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
 
   console.log('\n2. Grading on the settlement');
   settle['cpc-btc-updown-5m-a'] = 1; settle['cpceth-eth-updown-5m-a'] = 1; // BTC Up won; ETH Down lost
-  { const n1 = P.state.p.length; T = (CLOSE + 40) * 1000; await P.tick(); ok(n1 > 0 && P.state.p.length === n1, 'no paper settlement reads in the minutes real 15-min bets settle'); }
-  T = (CLOSE + 600) * 1000; await P.tick();
+  { const n1 = P.state.p.length, s0 = sreads; for (const off of [120, 480, 700, 1260]) { T = (CLOSE + off) * 1000; await P.tick(); } ok(n1 > 0 && P.state.p.length === n1 && sreads === s0, 'no paper settlement reads 1–7 min into a 15-min window (real settles) or near the 12½-min buys'); }
+  T = (CLOSE + 800) * 1000; await P.tick();
   const s90 = P.stats('90s-90'), s95 = P.stats('90s-95'), f97 = polyus.fee(1, 0.97), f93 = polyus.fee(1, 0.93);
   ok(s90.n === 2 && s90.wr === 0.5 && Math.abs(s90.avg * 2 - ((0.03 - f97) + (-0.93 - f93))) < 1e-3, '90s 90–99: 1 win (+3¢ − fee) and 1 loss (−93¢ − fee)', JSON.stringify(s90));
   ok(s95.n === 1 && s95.wr === 1, '90s 95–99: one win');
   ok(P.state.p.length === 0, 'settled bets leave the open list');
   { const Q = pm5.create({ req: async u => { if (/settlement/.test(u)) throw new Error('GET x -> 429: <!doctype html>'); return req(u); }, now: () => T, log: (...a) => logs.push(a.join(' ')) });
     Q.state.p.push({ rid: '90s-90', slug: 'x-5m', coin: 'BTC', up: true, px: 0.95, c: T - 120e3 }, { rid: '90s-90', slug: 'y-5m', coin: 'ETH', up: true, px: 0.95, c: T - 120e3 });
-    await Q.settle(); ok(Q.state.back > T && logs.some(l => /POLY5 settle rate-limited/.test(l)), 'a 429 pauses paper settlement reads for 3 min'); }
+    await Q.settle(); ok(Q.state.back > T && logs.some(l => /POLY5 settle rate-limited/.test(l)), 'a 429 pauses paper settlement reads for 3 min'); ok(Q.state.p.length === 2, 'a 429 loses no paper bet'); polyus._resetSettle(); }
   ok(P.rule() === null && !said.length, 'nothing proven from a handful of trades');
 
   console.log('\n3. Proof gate');

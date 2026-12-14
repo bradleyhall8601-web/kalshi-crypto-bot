@@ -75,14 +75,18 @@ function create({ req, log = () => {}, say = async () => {}, now = () => Date.no
   async function settle() {
     // v43.21: live 12/13 8:35–9:05 PM the paper settlement reads drew 429s that also hit real 15-min settlement reads (Viri 9:01–9:04 PM).
     // Paper results are only read 5–10 min into each 15-min window (the real 15-min bets have settled by then), and pause 3 min after a 429.
-    const l15 = 900 - Math.floor(now() / 1000) % 900; if (l15 > 600 || l15 < 300 || state.back > now()) return;
+    // v43.26: live 12/14 2:18–3:50 PM real 15-min settles still drew 429s at :20/:35/:50 — Polymarket publishes a result ~5 min after the
+    // close, so real settlement reads run 1–7 min into the window, exactly when paper read (5–10 min). Paper now reads 8–11 min in (after
+    // the real settles, before the 12½-min buys) through the shared settlement read (one read per market, 20 s pause after any 429, no retries).
+    const l15 = 900 - Math.floor(now() / 1000) % 900; if (l15 > 420 || l15 < 230 || state.back > now()) return;
     const due = state.p.filter(x => now() > x.c + 30e3); if (!due.length) return;
     const slugs = [...new Set(due.map(x => x.slug))].filter(s => !(state.done[`s:${s}`] > now())).slice(0, 6);
     let got = 0;
     for (const slug of slugs) {
       state.done[`s:${slug}`] = now() + 45e3;
-      try { const s = await req(`${GW}/v1/markets/${slug}/settlement`); const v = Number(s && s.settlement);
-        if (v === 1 || v === 0) { for (const x of state.p.filter(y => y.slug === slug)) { const won = x.up === (v === 1), pl = r4((won ? 1 - x.px : -x.px) - polyus.fee(1, x.px)), R = state.r[x.rid] || (state.r[x.rid] = rec()); R.n++; if (won) R.w++; R.sum = r4(R.sum + pl); R.sq = r4(R.sq + pl * pl); got++; } state.p = state.p.filter(y => y.slug !== slug); } }
+      try { const v = await polyus.settlementOf(slug, req, now);
+        if (v === null) { const c = (state.p.find(y => y.slug === slug) || {}).c || 0; if (now() > c + 6 * 3600e3) { state.p = state.p.filter(y => y.slug !== slug); log('POLY5 no settlement after 6 h — dropped', slug); } }
+        else if (v === 1 || v === 0) { for (const x of state.p.filter(y => y.slug === slug)) { const won = x.up === (v === 1), pl = r4((won ? 1 - x.px : -x.px) - polyus.fee(1, x.px)), R = state.r[x.rid] || (state.r[x.rid] = rec()); R.n++; if (won) R.w++; R.sum = r4(R.sum + pl); R.sq = r4(R.sq + pl * pl); got++; } state.p = state.p.filter(y => y.slug !== slug); } }
       catch (e) { if (/-> 404/.test(e.message)) { const c = (state.p.find(y => y.slug === slug) || {}).c || 0; if (now() > c + 6 * 3600e3) { state.p = state.p.filter(y => y.slug !== slug); log('POLY5 no settlement after 6 h — dropped', slug); } } else { if (/-> 429/.test(e.message)) { state.back = now() + 180e3; log('POLY5 settle rate-limited — paper results wait 3 min'); break; } log('POLY5 settle failed', slug, String(e.message).replace(/https?:\/\/\S+/g, '').slice(0, 140)); } }
     }
     if (got) { log('POLY5 RECORD', RULES.map(R => { const s = stats(state.r[R.id]); return `${R.id} n=${s.n} avg=${(s.avg * 100).toFixed(1)}¢ lb=${(s.lb * 100).toFixed(1)}¢`; }).join(' | ')); await judge(); }

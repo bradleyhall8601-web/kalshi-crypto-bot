@@ -220,4 +220,4 @@ function secretShape(secretB64) { // length facts + whether a 64-byte secret's s
   return `secret ${sec.length} chars → ${raw.length} bytes; halves match: ${pubOk}`;
 }
 const feedBook = slug => FEED ? sane(FEED.book(slug)) : null, feedRaw = slug => FEED && FEED.healthy() ? FEED.book(slug) : null, feedWant = slugs => { if (FEED && slugs.length) FEED.want(slugs); };
-module.exports = { _resetSettle: () => { SETL.clear(); GW_COOL = 0; }, create, signer, keyProblem, secretShape, bookOf, fee, feedBook, feedRaw, feedWant, GW, feedState: () => FEED && FEED.state };
+module.exports = { settlementOf, _resetSettle: () => { SETL.clear(); GW_COOL = 0; }, create, signer, keyProblem, secretShape, bookOf, fee, feedBook, feedRaw, feedWant, GW, feedState: () => FEED && FEED.state };
