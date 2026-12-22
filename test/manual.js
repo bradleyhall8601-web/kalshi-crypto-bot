@@ -18,6 +18,7 @@ W.fills.push(
   { order_id: 'm2', ticker: 'KXSOLD-MAN2-T70', outcome_side: 'no', action: 'buy', count_fp: '1.00', yes_price_dollars: '0.5000', no_price_dollars: '0.5000', fee_cost: '0.0200', ts: now - 300 }, // yours, still open
   { order_id: 'b1', ticker: 'KXBTCD-BOT1-T60000', outcome_side: 'yes', action: 'buy', count_fp: '1.00', yes_price_dollars: '0.9000', no_price_dollars: '0.1000', fee_cost: '0.0100', ts: now - 600 }, // the bot's
   { order_id: 'zz', ticker: 'KXXRPD-UNK-T1', outcome_side: 'yes', action: 'buy', count_fp: '1.00', yes_price_dollars: '0.5000', no_price_dollars: '0.5000', fee_cost: '0.0100', ts: now - 600 }); // order not listed: unknown
+W.settlements.push({ ticker: 'KXBTC15M-26DEC042215-15', settled_time: '2026-12-05T04:30:00Z', market_result: 'yes', revenue: 0, yes_total_cost: 350, no_total_cost: 0, fee_cost: '0.43', yes_count_fp: '25.71', no_count_fp: '0.00' }); // 12/4 bet, in the account's history
 W.positions.push({ ticker: 'KXSOLD-MAN2-T70', position_fp: '1.00', market_exposure_dollars: '0.5200' });
 
 (async () => {
@@ -48,6 +49,12 @@ W.positions.push({ ticker: 'KXSOLD-MAN2-T70', position_fp: '1.00', market_exposu
   const r2 = msgs().slice(n2).find(m => /BTC 15-min/.test(m)) || '';
   ok(/🏆 WIN \+\$21\.07 · BTC 15-min[^\n]*✋ your bet/.test(r2), 'the 25 winning contracts are paid out: WIN +$21.07, not a loss', r2);
   ok(/✋ yours today 2W·0L \+\$22\.66/.test(r2), 'your tally today counts it as a win', r2);
+
+  console.log('\n3. The old 12/4 one-time correction never fires again (12/21 10:36 PM it re-fired and added a fake +$25.71 to the day)');
+  const day0 = (pinned().LED || {}).pnl;
+  for (let i = 0; i < 3; i++) { await send('/_acct2'); await wait(2000); }
+  ok(!msgs().some(m => /CORRECTION/.test(m)), 'no "CORRECTION" message for the old 12/4 bet', msgs().filter(m => /CORRECTION/.test(m)).join(' | '));
+  ok((pinned().LED || {}).pnl === day0, 'the day result is not changed by it', JSON.stringify([day0, (pinned().LED || {}).pnl]));
 
   console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
