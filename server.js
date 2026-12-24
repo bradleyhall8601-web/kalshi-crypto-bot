@@ -9,6 +9,7 @@ const other = require('./other');
 const poly = require('./poly');
 const polyus = require('./polyus');
 const pm5 = require('./pm5');
+const fade = require('./fade');
 const users = require('./users');
 
 const env = process.env;
@@ -158,7 +159,7 @@ function saveSettings() { saveChain = saveChain.then(saveSettingsNow, saveSettin
 async function saveSettingsNow() {
   if (!OWNER || !S.settingsReady || S.standby) return; // never overwrite saved records with defaults, or from a copy that has been replaced
   const blob = {}; for (const x of Object.values(SETTINGS)) blob[x.key] = CFG[x.key]; blob.SERIES = CFG.SERIES; blob.manualLock = S.manualLock; blob.paused = S.paused; blob.v = 47; if (S.manAll) blob.MANA = S.manAll; blob.OWNER = { id: BOOT.id, at: BOOT.at }; blob.REST = S.rest; blob.PAPERS = { r: S.paper.r, tot: S.paper.tot, pos: S.paper.pos, bids: S.paper.bids, since: S.paper.since, old: S.paper.old, late: lateBlob() }; blob.LANES = S.lanes; blob.CALFIT = S.cal; blob.SC = S.sc; blob.LED = S.led; blob.SETL = S.setlTs; blob.LRN = S.learn; blob.NPS = (S.pauseStories || []).slice(-30); blob.OT = OT.blob(); // stories already paused for survive restarts; weather/sports practice records
-  if (DB.on && DB.loaded) { const late = (blob.PAPERS && blob.PAPERS.late) || {}; dbQueue({ poly: PM.blob(), polyus: PMU.blob(), poly5: PM5.blob(), polyus5: PMU5.blob(), sw: late.sw || null, otp: (blob.OT && blob.OT.p) || [], schist: (S.sc && S.sc.hist) || [], lrn: blob.LRN || null });
+  if (DB.on && DB.loaded) { const late = (blob.PAPERS && blob.PAPERS.late) || {}; dbQueue({ poly: PM.blob(), polyus: PMU.blob(), poly5: PM5.blob(), polyus5: PMU5.blob(), fade: FADE.blob(), sw: late.sw || null, otp: (blob.OT && blob.OT.p) || [], schist: (S.sc && S.sc.hist) || [], lrn: blob.LRN || null });
     if (dbHealthy()) { const l2 = { ...late }; delete l2.sw; blob.PAPERS = { ...blob.PAPERS, late: l2 }; if (blob.OT && blob.OT.p) blob.OT = OT.blob(false); if (blob.SC) blob.SC = { ...blob.SC, hist: [] }; delete blob.LRN; blob.DBX = 1; } } // that history lives in Neon (dbLoad fills it back)
   const J = () => JSON.stringify(blob, (k, v) => typeof v === 'number' && !Number.isInteger(v) ? Math.round(v * 1e4) / 1e4 : v); // 11/30: float noise (0.41818181818181815) filled the 4,096-char message (4,089 at 10:48 AM) — 4 decimals is plenty
   let text = '⚙️ BOT SETTINGS (do not unpin)\n' + J();
@@ -418,6 +419,7 @@ async function dbLoad() { // after the pinned settings: fill back the history th
     if (x && Array.isArray(x.schist) && !(S.sc.hist || []).length) { S.sc.hist = x.schist; got.push('calibration history'); }
     if (x && x.polyus && typeof x.polyus === 'object' && !PMU.state.all.n && !PMU.state.p.length) { PMU.load(x.polyus); got.push(`Polymarket real record (${PMU.state.all.n} bets, ${PMU.state.p.length} open)`); }
     if (x && x.poly5 && typeof x.poly5 === 'object' && !Object.values(PM5.state.r).some(r => r.n) && !PM5.state.p.length) { PM5.load(x.poly5); got.push('Polymarket 5-min paper test'); }
+    if (x && x.fade && !Object.keys(FADE.state.r).length && !FADE.state.p.length) { FADE.load(x.fade); got.push('underdog test'); }
     if (x && x.polyus5 && typeof x.polyus5 === 'object' && !PMU5.state.all.n && !PMU5.state.p.length) PMU5.load(x.polyus5);
     if (x && x.poly && typeof x.poly === 'object' && !PM.state.all.n && !PM.state.p.length) { PM.load(x.poly); got.push(`Polymarket paper record (${PM.state.all.n} trades)`); }
     if (x && x.lrn && typeof x.lrn === 'object' && !(S.learn && Object.keys(S.learn).length)) { S.learn = x.lrn; got.push('research results'); }
@@ -435,10 +437,10 @@ async function leaseCheck() { // a newer copy wrote its start time into the pinn
   else saveSettings().catch(() => {}); // an older copy overwrote the owner mark: take it back
 }
 async function pmHandOver() { // v42.9: on hand-over, pass the Polymarket records straight to the new copy (Neon 'extras' is written only every 30 min, so a restart lost recent bets and re-sent old results — live 12/11 1:17 PM)
-  if (!DB.on) return; try { await dbPut('pmhand', { at: Date.now(), from: BOOT.id, polyus: PMU.blob(), poly: PM.blob(), poly5: PM5.blob(), polyus5: PMU5.blob(), users: USERS.S.ready ? USERS.handBlob() : null }); log('PM HANDOVER saved', `real ${PMU.state.all.n} bets / ${PMU.state.p.length} open, paper ${PM.state.all.n}`); } catch (e) { log('PM HANDOVER save failed', e.message); } }
+  if (!DB.on) return; try { await dbPut('pmhand', { at: Date.now(), from: BOOT.id, polyus: PMU.blob(), poly: PM.blob(), poly5: PM5.blob(), polyus5: PMU5.blob(), fade: FADE.blob(), users: USERS.S.ready ? USERS.handBlob() : null }); log('PM HANDOVER saved', `real ${PMU.state.all.n} bets / ${PMU.state.p.length} open, paper ${PM.state.all.n}`); } catch (e) { log('PM HANDOVER save failed', e.message); } }
 async function pmTakeOver() { // the new copy: take the old copy's hand-over if it was written after this copy started
   if (!DB.on) return false; try { const h = await dbGet('pmhand'); if (!h || !(Number(h.at) > BOOT.at) || h.from === BOOT.id) return false;
-    if (h.polyus) PMU.load(h.polyus); if (h.poly) PM.load(h.poly); if (h.poly5) PM5.load(h.poly5); if (h.polyus5) PMU5.load(h.polyus5); if (h.users) await USERS.load(h.users); log('PM HANDOVER loaded', `real ${PMU.state.all.n} bets / ${PMU.state.p.length} open, paper ${PM.state.all.n}`); return true; } catch (e) { log('PM HANDOVER load failed', e.message); return false; } }
+    if (h.polyus) PMU.load(h.polyus); if (h.poly) PM.load(h.poly); if (h.poly5) PM5.load(h.poly5); if (h.polyus5) PMU5.load(h.polyus5); if (h.fade) FADE.load(h.fade); if (h.users) await USERS.load(h.users); log('PM HANDOVER loaded', `real ${PMU.state.all.n} bets / ${PMU.state.p.length} open, paper ${PM.state.all.n}`); return true; } catch (e) { log('PM HANDOVER load failed', e.message); return false; } }
 process.on('SIGTERM', () => { S.standby = true; log('SIGTERM', BOOT.id, '— standing down'); setTimeout(() => process.exit(0), 1500); }); // Render's shutdown signal (60 s after the new copy is live)
 const cnt = (o, k = 'count') => { const a = num(o[k + '_fp']); return a === a ? a : (num(o[k]) || 0); };
 const feeTotal = (c, p) => Math.ceil(0.07 * c * p * (1 - p) * 100 - 1e-9) / 100;
@@ -1020,7 +1022,7 @@ async function manageBids(latest, fast) {
 const paperTot = () => { const r = S.paper.r || []; if (!S.paper.tot) S.paper.tot = { n: r.length, sum: Math.round(r.reduce((a, x) => a + x, 0) * 100) / 100, w: r.filter(x => x > 0).length }; return S.paper.tot; }; // all paper trades since the last reset (the saved list keeps only the latest ~50)
 const paperRec = () => { const t = paperTot(); return { n: t.n, sum: t.sum, w: t.w, avg: t.n ? t.sum / t.n : 0 }; };
 const paperRecent = (k = 50) => { const r = (S.paper.r || []).slice(-k); return r.length ? r.reduce((a, x) => a + x, 0) / r.length : 0; };
-const paperText = () => paperTextMain() + (CFG.LATE === 1 || LATE_VARIANTS.some(x => lateRec(x.k).n) ? `\n${lateLines()}\n${swLines()}\n${rcLines()}` : '') + `\n${OT.lines()}\n${PM.lines()}`;
+const paperText = () => paperTextMain() + (CFG.LATE === 1 || LATE_VARIANTS.some(x => lateRec(x.k).n) ? `\n${lateLines()}\n${swLines()}\n${FADE.lines()}\n${rcLines()}` : '') + `\n${OT.lines()}\n${PM.lines()}`;
 const paperTextMain = () => { const { n, sum, w, avg } = paperRec(), open = (S.paper.pos || []).length, bids = Object.keys(S.paper.bids || {}).length;
   return `📄 PAPER ${CFG.PAPER === 1 ? 'TRADING ON (no real money)' : 'record'}\n🧾 ${n} graded · ${w}W·${n - w}L · ${sum >= 0 ? '+' : '−'}${money(Math.abs(sum))} (${avg >= 0 ? '+' : ''}${(avg * 100).toFixed(1)}¢ per contract)${S.paper.old ? `\n🗂 Before the 40¢ rule: ${S.paper.old.n} trades ${S.paper.old.sum >= 0 ? '+' : '−'}${money(Math.abs(S.paper.old.sum))}` : ''}\n⏳ ${open} open · ${bids} bids waiting\n🎯 Goes live after ${CFG.PAPER_PROVE_N}+ trades averaging +${Math.round(CFG.PAPER_PROVE_EDGE * 100)}¢ or better and clear of luck (record minus 2×30¢/√trades above 0; now ${swScore(paperRec()) >= 0 ? '+' : '−'}${Math.abs(swScore(paperRec()) * 100).toFixed(1)}¢)${n && n < CFG.PAPER_PROVE_N ? ` — at least ${CFG.PAPER_PROVE_N - n} more trades` : ''}`; };
 function paperOpen(o) { S.paper.pos = (S.paper.pos || []).concat([o]).slice(-60); if (S.win[o.ev]) S.win[o.ev].traded = { side: o.side, px: o.px, n: 1, paper: true }; }
@@ -1098,6 +1100,7 @@ const rcLines = () => `🧾 Judged like real money (${Math.round(CFG.LATE_MIN * 
 async function sweepEntry(m, mins, kind) {
   const xs = SWEEP.filter(x => x.kind === kind && mins >= x.lo && mins <= x.hi); if (!xs.length || S.paused || eventPause()) return;
   const yb = d(m, 'yes_bid'), ya = d(m, 'yes_ask'), na = d(m, 'no_ask'); if (!(ya > 0 && na > 0 && yb >= 0)) return;
+  try { FADE.entry(m, mins, kind, { yb, ya, na }); } catch (e) { log('fade entry failed', m.ticker, e.message); }
   const mid = (yb + ya) / 2, side = mid >= 0.53 ? 'yes' : mid <= 0.47 ? 'no' : null, px = side === 'yes' ? ya : na; if (!side) return;
   const L = lateState(), champ = lateChamp(), c = Date.parse(m.close_time);
   for (const x of xs) { const R = swRec(x.k);
@@ -1308,6 +1311,7 @@ const PM = poly.create({ req, log, say: t => say(t), sayP: t => sayP(t), cfg: ()
 let PMU5 = null; const openOf = X => X ? X.state.p.reduce((s, x) => s + x.cost, 0) : 0;
 const PMU = polyus.create({ req, log, say: t => say(t), cfg: () => CFG, money, blocked: () => orderBlock(), startFeed: true, extraOpen: () => openOf(PMU5) });
 // v43.20: Polymarket 5-min — paper test of 6 rules (pm5.js); real 5-min buys only while one is proven (Brad 12/13 7:24 PM CT)
+const FADE = fade.create({ log, say: t => say(t), result: async t => String(((await kalshi('GET', `/markets/${t}`)).market || {}).result || '').toLowerCase() }); // v43.29: underdog test, paper only (fade.js)
 const PM5 = pm5.create({ req, log, say: t => say(t), money });
 PMU5 = polyus.create({ req, log, say: t => say(t), cfg: () => CFG, money, blocked: () => orderBlock(), win: 300, match: /up or down 5m/i, tag: '[5m]', name: '5-min, proven paper rule', rule: () => PM5.rule(), extraOpen: () => openOf(PMU) }); // v43.13: live WebSocket books (pmws.js)
 const USERS = users.create({ req, log, tg, say: t => say(t), cfg: () => CFG, money, cents, label, feeTotal, d, cnt, dbGet, dbPut, blocked: () => orderBlock(), secret: env.USERS_KEY || PEM || 'test-only', publicUrl: PUBLIC_URL, polyus, base: BASE, prefix: PREFIX, test: env.BOT_TEST === '1' }); // v43 (Brad 12/11 2:06 PM CT): other people use the bot with their own Telegram + Kalshi/Polymarket accounts; Brad stays the only admin // Polymarket US REAL money (Brad 12/11 10:01 AM CT, $35 funded): same rule; keys only in Render env
@@ -1534,6 +1538,7 @@ function lateReChamp() { // pick the 15-min rule real money follows; returns the
 }
 async function lateGrade() {
   await sweepGrade().catch(e => log('sweep grade failed', e.message));
+  await FADE.grade().catch(e => log('fade grade failed', e.message));
   const L = lateState(), parts = [], verdicts = []; let graded = false;
   for (const x of LATE_VARIANTS) {
     const V = L.v[x.k], due = V.pos.filter(o => Date.now() > o.c + 3 * 60e3).sort((a, b) => a.c - b.c), lines = [];
