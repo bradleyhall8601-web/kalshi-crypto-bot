@@ -57,7 +57,7 @@ async function settlementOf(slug, req, now) {
   SETL.set(slug, { v: null, at: t }); if (SETL.size > 3000) for (const k of [...SETL.keys()].slice(0, 1000)) SETL.delete(k);
   try { const s = await req(`${GW}/v1/markets/${slug}/settlement`, { noRetry: true }), // no 1.5/3/4.5 s retries on a 429: they only add to the overload
        v = Number(s && s.settlement), ok = v === 0 || v === 1; SETL.set(slug, { v: ok ? v : null, at: t }); return ok ? v : null; }
-  catch (e) { if (/-> 404/.test(e.message)) return null; if (/-> 429/.test(e.message)) GW_COOL = t + 20e3; throw e; }
+  catch (e) { if (/-> 404/.test(e.message)) return null; if (/-> 429/.test(e.message)) { GW_COOL = t + 20e3; SETL.set(slug, { v: null, at: t, lim: t }); } throw e; }
 }
 function create({ req: req0, log: log0 = () => {}, win = WIN, match = /up or down 15m/i, tag = '', name = '12½-minute, same rule as Kalshi', rule = null, extraOpen = () => 0, say = async () => {}, cfg = () => ({}), money = x => '$' + x.toFixed(2), env = process.env, now = () => Date.now(), blocked = () => null, startFeed = false, feed = undefined }) {
   const sign = signer(env.POLY_US_KEY_ID, env.POLY_US_SECRET);
@@ -159,6 +159,9 @@ function create({ req: req0, log: log0 = () => {}, win = WIN, match = /up or dow
     const left = W - Math.floor(now() / 1000) % W; if (left <= EMAX() + 5 && left >= EMIN() - 5) return []; // keep the gateway's rate limit for the buys
     const due = state.p.filter(x => now() > x.c + 60e3 && !(x.nx > now())); if (!due.length) return [];
     for (const x of due) x.nx = now() + 45e3; // ask again at most every 45 s per bet (live 12/11: polling every 10 s drew 429s)
+    // v43.30: a market that just drew a 429 goes to the back of the line. Live 12/23 6:25–9:48 PM the first bet's 429 started the 20 s pause every round,
+    // so the same market was asked again and again while finished results behind it waited (up to 15 min). Same number of reads, only the order changes.
+    const lim = x => { const c = SETL.get(x.slug); return (c && c.lim) || 0; }; due.sort((a, b) => lim(a) - lim(b));
     const out = [];
     for (const pos of due) {
       try {

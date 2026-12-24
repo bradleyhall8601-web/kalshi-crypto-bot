@@ -34,5 +34,12 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
   await C.settle(); await D.settle(); ok(reads === 1, 'after a 429 the next settlement read (another market, another account) waits', reads);
   T += 25e3; mode = 'settled'; D.state.p.forEach(x => { x.nx = 0; }); await D.settle(); ok(reads === 2 && D.state.p.length === 0, 'reads resume after 20 s');
 
+  console.log('\nA market that keeps drawing 429s does not hold up the others (live 12/23 evening)');
+  polyus._resetSettle(); T = Date.parse('2026-12-14T19:05:00Z'); const asked = [], req2 = async (url, o) => { if (/\/settlement$/.test(url)) { asked.push(url.split('/')[5]); if (/stuck/.test(url)) throw new Error('GET x -> 429: <!doctype html>'); return { settlement: 1 }; } return req(url, o); };
+  const E = polyus.create({ req: req2, env, cfg: () => ({ LATE_MIN: 0.95, LATE_MAX: 0.99, LATE_MAXN: 5 }), now: () => T, log: () => {}, say: async () => {} });
+  E.state.p.push({ ...pos(), slug: 'stuck' }, { ...pos(), slug: 'second' }, { ...pos(), slug: 'third' });
+  await E.settle(); ok(asked.join() === 'stuck' && E.state.p.length === 3, 'the first 429 still pauses that round', asked.join());
+  T += 50e3; await E.settle(); ok(asked.join() === 'stuck,second,third,stuck' && E.state.p.map(x => x.slug).join() === 'stuck', 'next round the others go first and are booked', asked.join());
+
   console.log(`\nRESULT: ${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });
