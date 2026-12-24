@@ -129,6 +129,14 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
       T = (W10 + 900 - 150) * 1000; const o13 = orders.length; await H.tick();
       ok(orders.slice(o13).filter(o => /eth/.test(o.marketSlug)).length === 0, 'same for a Down favorite over 99¢ (feed: YES ask 1¢, no YES bids) → skip');
       delete books['cpceth-eth-updown-15m-x']; delete fb['cpc-btc-updown-15m-x']; delete fb['cpceth-eth-updown-15m-x']; }
+    { const B = 'cpc-btc-updown-15m-x', isB = o => /btc/.test(o.marketSlug); let W11 = W8 + 900 * 5; // live 12/24 4:12 AM: HYPE UP bought at 32¢
+      const go = async (bk, f) => { win(W11); books[B] = bk; if (f) fb[B] = { bidSize: 30, askSize: 30, state: 'MARKET_STATE_OPEN', ...f }; else delete fb[B]; T = (W11 + 900 - 150) * 1000; const o = orders.length; await H.tick(); W11 += 900; return orders.slice(o).filter(isB); };
+      const upB = { bids: [lv(0.95, 30)], offers: [lv(0.96, 30)] }, dnB = { bids: [lv(0.04, 30)], offers: [lv(0.05, 30)] };
+      ok((await go(upB, { bid: 0.12, ask: 0.28 })).length === 0 && logs.some(l => /live feed says 0.28/.test(l)), 'live 12/24 4:12 AM: feed 12/28¢, lagging REST book says Up 96¢ → no buy (it filled at 32¢ on the losing side)');
+      ok((await go(dnB, { bid: 0.7, ask: 0.85 })).length === 0, 'same the other way: REST says Down 96¢, feed says Up is winning → no buy');
+      ok((await go(upB, { bid: 0.8, ask: 0.97 })).length === 1, 'a wide feed book that agrees (Up ask 97¢) does not block the buy');
+      ok((await go(upB, { bid: 0.99, ask: 0.5 })).length === 1, 'a crossed feed book still proves nothing');
+      delete books[B]; delete fb[B]; }
     dry = 0; delete bbo['cpc-btc-updown-15m-x']; polyus.create({ req, env, feed: null }); }
   { const G = polyus.create({ req, env, cfg: () => C, now: () => T, log: (...a) => logs.push(a.join(' ')) }); shortOk = true; dry = 1; book429 = 9; bbo429 = 9;
     const W4b = W4 + 900; T = (W4b + 900 - 150) * 1000; win(W4b); for (const k of Object.keys(books)) delete books[k]; books['cpceth-eth-updown-15m-x'] = { bids: [lv(0.05, 30)], offers: [lv(0.06, 30)] }; await G.tick();

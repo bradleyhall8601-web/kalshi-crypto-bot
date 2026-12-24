@@ -113,6 +113,11 @@ function create({ req: req0, log: log0 = () => {}, win = WIN, match = /up or dow
     if (!(px > 0) || !(yesPx > 0)) return log('POLYUS skip', slug, 'no price');
     if (px < lo) return log('POLYUS skip', slug, px, `leader under ${Math.round(lo * 100)}¢`);
     if (px > hi) return log('POLYUS skip', slug, px, `over ${Math.round(hi * 100)}¢`);
+    // v43.31: live 12/24 4:12 AM the feed showed HYPE UP 12/28¢ (gap too wide for sane()), the lagging REST book still said UP 95¢+, and the bot bought
+    // UP, the losing side, at 32¢. The feed is not good enough to price that buy, but it is good enough to veto it: when it offers this side
+    // under latemin, the order would fill under the approved floor, so skip. A crossed (bad) feed book proves nothing and is ignored.
+    const veto = () => { const f = FEED && FEED.healthy() ? FEED.book(slug) : null; if (!f || (f.bid > 0 && f.ask > 0 && f.bid >= f.ask) || (f.state && f.state !== 'MARKET_STATE_OPEN')) return 0; const c = up ? f.ask : (f.bid > 0 ? r4(1 - f.bid) : 0); return c > 0 && c < lo ? c : 0; };
+    if (src === 'rest' && veto()) return log('POLYUS skip', slug, up ? 'Up' : 'Down', `REST says ${px}, live feed says ${veto()}: under ${Math.round(lo * 100)}¢`);
     let n = px >= 0.95 ? maxN : 1; n = Math.min(n, Math.floor(size)); if (n < 1) return log('POLYUS skip', slug, px, 'nobody offering a full contract');
     const cash = state.cash && now() - state.cash.at < 120e3 ? state.cash : await balance(); rollDay(cash.cur);
     const open = state.p.reduce((s, x) => s + x.cost, 0) + (Number(extraOpen()) || 0), money0 = cash.bp + open;
@@ -136,7 +141,8 @@ function create({ req: req0, log: log0 = () => {}, win = WIN, match = /up or dow
         let B2; if (F2) { B2 = F2; log('POLYUS retry priced from live feed', slug, F2.bid, F2.ask); } else try { const q = await req(`${GW}/v1/markets/${slug}/bbo`, { fresh: true }), d2 = (q && (q.marketData || q)) || {}; B2 = { bid: num(d2.bestBid) || 0, ask: num(d2.bestAsk) || 0 }; if (!(B2.bid > 0 || B2.ask > 0)) throw new Error('empty bbo'); }
         catch (e2) { B2 = bookOf(await req(`${GW}/v1/markets/${slug}/book`, { fresh: true })); }
         const y2 = up ? B2.ask : B2.bid, p2 = up ? y2 : r4(1 - y2), m2 = (B2.bid && B2.ask) ? (B2.bid + B2.ask) / 2 : (up ? 1 : 0);
-        if (y2 > 0 && (m2 >= 0.5) === up && p2 <= Math.min(hi, px + 0.03) && p2 >= lo && open + n * Math.min(hi, r4(px + 0.03)) + fee(n, p2) <= 0.6 * money0) { const capP = Math.min(hi, r4(px + 0.03)); res = await place(up ? r4(capP - 0.01) : r4(1 - capP + 0.01), n); } // retry limit = the approved ceiling (quote +3¢, never past latemax); the fill is still at the best price resting (live 12/12 11:42: Down 92¢ re-priced 1¢ up, still expired)
+        if (!F2 && veto()) log('POLYUS no retry', slug, up ? 'Up' : 'Down', 'live feed now', veto());
+        else if (y2 > 0 && (m2 >= 0.5) === up && p2 <= Math.min(hi, px + 0.03) && p2 >= lo && open + n * Math.min(hi, r4(px + 0.03)) + fee(n, p2) <= 0.6 * money0) { const capP = Math.min(hi, r4(px + 0.03)); res = await place(up ? r4(capP - 0.01) : r4(1 - capP + 0.01), n); } // retry limit = the approved ceiling (quote +3¢, never past latemax); the fill is still at the best price resting (live 12/12 11:42: Down 92¢ re-priced 1¢ up, still expired)
         else log('POLYUS no retry', slug, up ? 'Up' : 'Down', 'now', p2);
       } }
     catch (e) { if (!up && /^POST\b/.test(e.message) && /-> 4(?!29)\d\d/.test(e.message)) { /* only the order itself being refused — live 12/12: a 429 on the re-quote's book read switched Down off all day */ state.noShort = ctDay(now()); state.noShortWhy = String(e.message).slice(0, 80); log('POLYUS short refused — Up favorites only for today', slug); } return err(`order ${slug}`, e); }
