@@ -74,7 +74,7 @@ const CFG = {
   QUIET: 1, // Telegram: 1 = only what matters (news only when it pauses trading, window recap only when the main strategy acted); 0 = everything
   OTHER: 1, OT_LIVE: 1, OT_GOAL: 10, // weather + sports practice bets (Brad 11/26 8:30 PM: "place bets on sports, crypto, weather ASWELL", chose practice first; 8:43 PM: "Profit 10$ then go to REAL FUNDS")
   SLIP: 0.01, // practice charge per contract for real-world fills (11/28 measured over ~95 real buys: retries +1.7¢ on 1 in 6, cheaper rechecks −2.7¢ on 1 in 6, 1 in 9 missed after the price jumped → under 1¢ net; 1¢ kept as a margin)
-  LATE_MIN: 0.60, LATE_AM: 1, LATE_XC: 0, LATE_MAXN: 0, // real 15-min money skips leaders under 60¢ and US mornings (6–10 AM CT on US weekdays) — 11/24–26 real record: −4.7¢ and −10.8¢/contract there; paper tests still take them
+  LATE_MIN: 0.60, LATE_AM: 1, LATE_XC: 0, LATE_MAXN: 0, LATE_EXACT: 0, // real 15-min money skips leaders under 60¢ and US mornings (6–10 AM CT on US weekdays) — 11/24–26 real record: −4.7¢ and −10.8¢/contract there; paper tests still take them
   DAY_LOSS_PCT: 0.5, LOCK_MIN: 1.5, LOCK_KEEP: 0, // Brad 11/27: limits that protect the day's profit but never cap a winning run; profit lock off (Brad 11/27 8:48 PM: "CONSTANT FIRE OFF WHEN READY") — /set lockkeep 0.5 brings it back
   LATE: 1, LATE_MAX: 0.97, LATE_LIVE: 0, LATE_STOP: 5, LATE_PER: 15, LATE_GRACE: 0.01, // LATE_LIVE: real-money 12th-minute strategy (all coins), 1 contract per coin per LATE_PER $ of account; turns itself off after LATE_STOP $ lost
   // Brad's test: at the 12th minute of each 15-min market (and 12 min before each hourly/daily close), buy whichever side is winning
@@ -135,6 +135,7 @@ const SETTINGS = {
   lockmin:  { key: 'LOCK_MIN', desc: "profit lock starts once real 15-min buys are up this many $ in a day", min: 0.1, max: 10000 },
   lockkeep: { key: 'LOCK_KEEP', desc: "profit lock: real 15-min buys stop until midnight CT if the day's profit falls below this share of its best (0.5 = keep half; 0 = off). Wins are never capped", min: 0, max: 0.95 },
   skipcoins:{ key: 'LATE_XC', desc: 'real 15-min buys skip these coins (practice keeps testing them) — add up: btc 1, eth 2, sol 4, xrp 8, doge 16, bnb 32, hype 64, near 128, zec 256; 0 = none', min: 0, max: 511 },
+  exactsize: { key: 'LATE_EXACT', desc: 'real 15-min size: 1 = always the maxbet number at 95¢+ (set by /contracts); 0 = grows with the account up to maxbet', min: 0, max: 1 },
   maxbet:   { key: 'LATE_MAXN', desc: 'most contracts per real 15-min bet until the rule in use proves it beats luck (300+ real-money-condition trades, score above 0); then size grows with the wallet again; 0 = no cap', min: 0, max: 1000 },
   lateam:   { key: 'LATE_AM', desc: 'real 15-min buys sit out US mornings, 6–10 AM CT on US weekdays (data releases and the stock open flip late leaders): 1 on, 0 off', min: 0, max: 1 },
   other:    { key: 'OTHER', desc: 'weather + sports practice bets (paper; NWS forecasts/observations/alerts, sportsbook lines, live win %, injury news): 1 on, 0 off', min: 0, max: 1 },
@@ -1244,7 +1245,7 @@ function realStatsText(R, days) {
 const lateProven = () => { const r = rcRec(lateChamp()); return !!(r && r.n >= 300 && swScore(r) > 0); }; // the rule real money follows has beaten luck under real-money conditions
 async function lateCount(lim, mult, per, sz = lim) { // sz: the leader's price the size rule is judged on (not the limit, which adds a 1¢ grace)
   const L = lateState(), LV = L.live, a = await account(true), open = LV.pos.reduce((x, o) => x + o.cost, 0) + Object.values(L.lbids || {}).reduce((x, b) => x + Math.max(0, b.n - b.filled) * (b.q + feeTotal(1, b.q)), 0) + OT.liveOpen(), money0 = a.cash + open;
-  let count = Math.max(1, Math.floor(money0 / per)) * mult; // the room check below still caps it at 60% of the money in open bets
+  let count = CFG.LATE_EXACT === 1 && (CFG.LATE_MAXN | 0) > 0 ? CFG.LATE_MAXN | 0 : Math.max(1, Math.floor(money0 / per)) * mult; // 12/26 Brad: the size picked with /contracts is the size bought (the $-per-contract rule held Kalshi to 1); the room check below still caps it at 60% of the money in open bets
   if (sz < 0.95) count = Math.min(count, 1); // 12/6 9:34 PM owner: every 15-min market, every window — only the 95¢+ favorites (the one price range with a real-money profit record) get more than 1 contract
   if ((CFG.LATE_MAXN | 0) > 0) count = Math.min(count, CFG.LATE_MAXN | 0); // 12/19 Brad: the cap always holds (was lifted once a rule "proved" itself); only the owner raises it
   const room = Math.min(CFG.MAX_OPEN_PCT * money0 - open, a.cash - Math.max(resv(a), 0.02));
@@ -1987,16 +1988,29 @@ async function rollback() {
 }
 
 // ---------- telegram ----------
+async function ownerSize(o) { // Brad's own size, Kalshi and Polymarket real 15-min bets; users keep theirs
+  if (!S.settingsReady || orderBlock()) return { text: 'The bot is restarting. Try again in a minute.', kb: [] };
+  let cash = null; if (o.want) { try { cash = (await account()).cash; } catch (e) { /* shown without the cash line */ } }
+  const cur = CFG.LATE_EXACT === 1 || (CFG.LATE_MAXN | 0) === 1 ? Math.max(1, CFG.LATE_MAXN | 0) : 1; // a cap from /set maxbet is not a picked size
+  const r = users.sizeScreen({ cur, cap: 10, cash, money, pre: 'z', ...o });
+  if (r.set) { CFG.LATE_MAXN = r.set; CFG.LATE_EXACT = 1; await saveSettings(); log('SIZE owner', cur, '->', r.set); }
+  return r;
+}
 async function onUpdate(u) {
   if (u.callback_query) {
     const q = u.callback_query, chat = String(q.message?.chat?.id), mid = q.message?.message_id;
-    if (chat !== OWNER) return;
+    if (chat !== OWNER) return USERS.userTap(q); // a user's own size buttons, nothing else
     const [act, id] = String(q.data).split('|');
     if (act === 'u') { // v43.32: the user panel's buttons — owner's chat only (checked above), and only when the owner's own account tapped
       if (q.from && String(q.from.id) !== OWNER) return;
       const r = await USERS.callback(q.data); await tg('answerCallbackQuery', { callback_query_id: q.id, text: r.toast || '' });
       if (r.text) { log('TG (panel)', r.text.replace(/\s*\n\s*/g, ' ⏎ ').slice(0, 300)); await tg('editMessageText', { chat_id: chat, message_id: mid, text: r.text.slice(0, 4090), reply_markup: { inline_keyboard: r.kb || [] }, disable_web_page_preview: true }); }
       return;
+    }
+    if (act === 'z') { // /contracts buttons
+      if (q.from && String(q.from.id) !== OWNER) return;
+      const [, a2, n, from] = String(q.data).split('|'), r = await ownerSize(a2 === 'q' ? { want: n } : a2 === 'y' ? { want: n, from, yes: true } : {});
+      await tg('answerCallbackQuery', { callback_query_id: q.id, text: r.set ? 'Saved' : '' }); await tg('editMessageText', { chat_id: chat, message_id: mid, text: r.text, reply_markup: { inline_keyboard: r.kb } }); return;
     }
     if (act === 'ca' || act === 'cx') {
       const pr = proposals[id]; delete proposals[id];
@@ -2059,6 +2073,7 @@ async function onUpdate(u) {
     OWNER = chat; log(`OWNER_CHAT_ID=${chat}`); await say(`✅ You're connected as the owner. I'll send trade ideas here.\nSend /help for commands.`); await saveSettings(); return; }
   if (chat !== OWNER) return USERS.onMessage(msg); // users: their own status/pause/resume/link only — never owner commands, settings or Claude
   { const ar = await USERS.admin(t, msg.text); if (ar !== null) { const kb = USERS.keyboard(t); return say(ar, kb ? { reply_markup: { inline_keyboard: kb } } : {}); } } // owner: /adduser /users /pauseuser /resumeuser /removeuser /usersoff /userson
+  { const z = users.sizeAsk(t); if (z) { const r = await ownerSize(z); return say(r.text, { reply_markup: { inline_keyboard: r.kb } }); } } // /contracts, contracts 3, scale up
   if (t.startsWith('/pause')) { S.paused = true; await saveSettings(); return say('⏸ Paused.'); }
   if (t.startsWith('/resume')) { S.paused = false; await saveSettings(); return say('▶️ Running.'); }
   if (t.startsWith('/lock')) { S.unlocked = false; S.manualLock = true; await saveSettings(); return say(`🔒 Confirm mode locked. /auto to allow auto-trading at +$${CFG.UNLOCK_PROFIT} again.`); }
@@ -2191,7 +2206,7 @@ http.createServer((rq, rs) => {
   if (TG_TOKEN && PUBLIC_URL) { const r = await tg('setWebhook', { url: PUBLIC_URL + HOOK, secret_token: HOOK_SECRET, allowed_updates: ['message', 'callback_query'], drop_pending_updates: true }); log('webhook', JSON.stringify(r)); }
   if (TG_TOKEN) await tg('setMyCommands', { commands: USERS.userCommands }); // everyone else sees only the user commands
   if (TG_TOKEN && OWNER) await tg('setMyCommands', { scope: { type: 'chat', chat_id: OWNER }, commands: [
-    { command: 'users', description: 'Users: approve, pause, limits, remove' },
+    { command: 'contracts', description: 'Contracts per bet: scale up or down' }, { command: 'users', description: 'Users: approve, pause, limits, remove' },
     { command: 'claude', description: 'Talk to Claude / ask for changes' }, { command: 'status', description: 'Money, profit & mode' },
     { command: 'stats', description: 'Prediction scorecard' }, { command: 'settings', description: 'See all settings' }, { command: 'set', description: 'Change a setting: /set trade 3' },
     { command: 'scan', description: 'Scan for trades now' }, { command: 'pause', description: 'Stop trading' }, { command: 'resume', description: 'Start again' },

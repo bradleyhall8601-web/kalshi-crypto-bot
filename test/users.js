@@ -86,9 +86,11 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
   console.log('\n4. Same 15-min signal, the user\'s own account and limits');
   const close = T + 150e3;
   await US.signal({ ticker: 'KXBTC15M-A', ev: 'KXBTC15M-A', side: 'yes', px: 0.96, c: close }); await US.idle();
-  ok(X.orders.length === 1 && X.orders[0].count === '1.00' && X.orders[0].price === '0.9700' && X.orders[0].time_in_force === 'immediate_or_cancel' && /^kusr-/.test(X.orders[0].client_order_id), '$20 account, 96¢ favorite → 1 contract (1 per $15), limit 97¢, immediate-or-cancel');
-  X.cash = 5000; await US.signal({ ticker: 'KXETH15M-A', ev: 'KXETH15M-A', side: 'no', px: 0.97, c: close }); await US.idle();
-  ok(X.orders.length === 2 && X.orders[1].count === '2.00' && X.orders[1].side === 'ask' && X.orders[1].price === '0.0200', '$50 account, 97¢ NO favorite → 2 contracts (cap 2), sold YES at 2¢ = NO at 98¢');
+  ok(X.orders.length === 1 && X.orders[0].count === '1.00' && X.orders[0].price === '0.9700' && X.orders[0].time_in_force === 'immediate_or_cancel' && /^kusr-/.test(X.orders[0].client_order_id), '$20 account, 96¢ favorite → 1 contract until they pick more, limit 97¢, immediate-or-cancel');
+  X.cash = 5000; await US.onMessage(msg('5551234', '/contracts 2')); ok(US.U['5551234'].size === undefined && /Go from 1 to 2 contracts/.test(last('5551234').text), 'a user typing /contracts 2 is asked first, nothing changes yet');
+  await US.userTap({ id: 'q', from: { id: 5551234 }, data: 'us|y|2|1', message: { message_id: 1, chat: { id: 5551234, type: 'private' } } });
+  await US.signal({ ticker: 'KXETH15M-A', ev: 'KXETH15M-A', side: 'no', px: 0.97, c: close }); await US.idle();
+  ok(X.orders.length === 2 && X.orders[1].count === '2.00' && X.orders[1].side === 'ask' && X.orders[1].price === '0.0200', '$50 account, 97¢ NO favorite → the 2 contracts they picked, sold YES at 2¢ = NO at 98¢');
   await US.signal({ ticker: 'KXSOL15M-A', ev: 'KXSOL15M-A', side: 'yes', px: 0.92, c: close }); await US.idle();
   ok(X.orders.length === 3 && X.orders[2].count === '1.00', 'under 95¢ → 1 contract');
   await US.signal({ ticker: 'KXXRP15M-A', ev: 'KXXRP15M-A', side: 'yes', px: 0.85, c: close }); await US.idle();
@@ -138,15 +140,15 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
 
   console.log('\n7b. Owner sets one user\'s own limits');
   ok(/^Use: \/setuser/.test(await US.admin('/setuser', '/setuser 5551234 floor 80')), 'a floor under 90¢ is refused');
-  ok(/floor 95¢ · max 2 contracts · day stop 50%/.test(await US.admin('/setuser', '/setuser 5551234 floor 95')) && /limits were updated/.test(last('5551234').text), '/setuser floor 95 → the user is told');
+  ok(/floor 95¢ · 2 contracts per bet · day stop 50%/.test(await US.admin('/setuser', '/setuser 5551234 floor 95')) && /limits were updated/.test(last('5551234').text), '/setuser floor 95 → the user is told');
   { const n = X.orders.length; X.cash = 5000; await US.signal({ ticker: 'KXSOL15M-H', ev: 'KXSOL15M-H', side: 'yes', px: 0.93, c: T + 150e3 }); await US.idle(); ok(X.orders.length === n, 'their floor 95¢ → a 93¢ favorite is skipped for them'); }
   await US.admin('/setuser', '/setuser 5551234 max 1');
   { const n = X.orders.length; await US.signal({ ticker: 'KXETH15M-H', ev: 'KXETH15M-H', side: 'yes', px: 0.97, c: T + 150e3 }); await US.idle(); ok(X.orders.length === n + 1 && X.orders[n].count === '1.00', 'max 1 → 1 contract even at 97¢ with $50'); }
   ok(/day stop 25%/.test(await US.admin('/setuser', '/setuser 5551234 stop 25')), 'stop 25 → a day stop at a quarter of the day\'s start');
-  ok(/floor 95¢ · max 1 contract · day stop 25%/.test(await US.admin('/users', '/users')), '/users shows each person\'s limits');
-  await US.onMessage(msg('5551234', '/status')); ok(/⚙️ floor 95¢ · max 1 contract · day stop 25%/.test(last('5551234').text), 'the user sees their limits in /status (read only)');
+  ok(/floor 95¢ · 1 contract per bet · day stop 25%/.test(await US.admin('/users', '/users')), '/users shows each person\'s limits');
+  await US.onMessage(msg('5551234', '/status')); ok(/⚙️ floor 95¢ · 1 contract per bet · day stop 25%/.test(last('5551234').text), 'the user sees their limits in /status (read only)');
   await US.onMessage(msg('5551234', '/setuser 5551234 floor 90')); ok(/^Commands/.test(last('5551234').text) && US.U['5551234'].cfg.min === 0.95, 'a user cannot change their own limits');
-  ok(/floor 90¢ · max 2 contracts · day stop 50%/.test(await US.admin('/setuser', '/setuser 5551234 reset')), 'reset → back to the owner\'s rule');
+  ok(/floor 90¢ · 2 contracts per bet · day stop 50%/.test(await US.admin('/setuser', '/setuser 5551234 reset')), 'reset → back to the owner\'s rule');
   { const K = US.U['5551234'].K; K.day.stopped = true; K.day.sum = -2; K.day.start = 4;
     ok(/day stop lifted/.test(await US.admin('/resetstop', '/resetstop 5551234')) && !K.day.stopped && K.day.off === -2 && /lifted your day stop/.test(last('5551234').text), '/resetstop lifts a user\'s day stop and tells them');
     const n = X.orders.length; await US.signal({ ticker: 'KXBTC15M-R', ev: 'KXBTC15M-R', side: 'yes', px: 0.97, c: T + 150e3 }); await US.idle(); ok(X.orders.length === n + 1, 'buys resume right after');
@@ -180,6 +182,26 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
   c = await US.callback('u|add|123456789'); ok(US.U['123456789'] === undefined, 'a button for someone who never asked adds nobody');
   BLOCK = 'a newer copy is running'; await US.callback('u|off'); ok(US.S.off === false, 'a copy that is standing down refuses taps instead of losing them'); BLOCK = null;
   ok(btn(US.keyboard('/users')).every(b => Buffer.byteLength(b.callback_data) <= 64), 'button data fits Telegram\'s 64 bytes');
+
+  console.log('\n10. Contract size from Telegram, each account on its own (12/26)');
+  { const add = async (id, name, cash) => { await US.admin('/adduser', `/adduser ${id} ${name}`); const l = (last(id).text.match(/\/join\/([A-Za-z0-9_-]+)/) || [])[1]; await web('/join/' + l, 'POST', { kid: 'good-key', pem: PEM }); };
+    await add('4440001', 'Al'); await add('4440002', 'Bo'); X.cash = 20000; X.sh = undefined;
+    const A = US.U['4440001'], B2 = US.U['4440002'], tap = (chat, from, data) => US.userTap({ id: 'q', from: { id: Number(from) }, data, message: { message_id: 1, chat: { id: Number(chat), type: 'private' } } });
+    CFG.LATE_MAXN = 10; const n = X.orders.length; await US.signal({ ticker: 'KXBTC15M-Z1', ev: 'KXBTC15M-Z1', side: 'yes', px: 0.97, c: T + 150e3 }); await US.idle();
+    ok(X.orders.length === n + 2 && X.orders.slice(n).every(o => o.count === '1.00'), 'the owner going to 10 never changes a user: both still buy 1');
+    await tap('4440001', '4440001', 'us|q|5'); ok((A.size || 1) === 1, 'picking a bigger size only asks');
+    const o1 = owner.length; await tap('4440001', '4440001', 'us|y|5|1'); ok(A.size === 5 && (B2.size || 1) === 1 && owner.length === o1 + 1 && /1 → 5 contracts/.test(owner[o1]), 'Yes → 5 for that user only, and the owner is told');
+    const n2 = X.orders.length; await US.signal({ ticker: 'KXBTC15M-Z2', ev: 'KXBTC15M-Z2', side: 'yes', px: 0.97, c: T + 150e3 }); await US.idle();
+    ok(X.orders.length === n2 + 2 && X.orders[n2].count + ' ' + X.orders[n2 + 1].count === '5.00 1.00', 'next buy: 5 for one account, 1 for the other');
+    await US.signal({ ticker: 'KXBTC15M-Z3', ev: 'KXBTC15M-Z3', side: 'yes', px: 0.92, c: T + 150e3 }); await US.idle(); ok(X.orders[n2 + 2].count === '1.00', 'under 95¢ stays 1 at any size');
+    await tap('4440001', '4440002', 'us|y|10|5'); ok(A.size === 5, 'someone else\'s tap is ignored'); await tap('4440001', '4440001', 'us|y|10|1'); ok(A.size === 5, 'an old Yes button does not jump the size, it asks again');
+    ok(await tap('4440001', '4440001', 'u|rm|4440002') === false && B2.status === 'active', 'a user can never use the owner\'s buttons');
+    await US.onMessage(msg('4440001', '/contracts 50')); ok(A.size === 5 && /most allowed is 10/.test(last('4440001').text), 'more than 10 is refused');
+    await US.callback('u|set|4440001|max|3'); { const m = X.orders.length; await US.signal({ ticker: 'KXBTC15M-Z4', ev: 'KXBTC15M-Z4', side: 'yes', px: 0.97, c: T + 150e3 }); await US.idle(); ok(X.orders[m].count === '3.00', 'the owner\'s "most contracts" for a user wins over their pick'); }
+    await US.onMessage(msg('4440001', 'contracts 2')); ok(A.size === 2, 'going down is instant');
+    X.cash = 500; { const m = X.orders.length; A.K.pos = []; await tap('4440001', '4440001', 'us|y|3|2'); await US.signal({ ticker: 'KXBTC15M-Z5', ev: 'KXBTC15M-Z5', side: 'yes', px: 0.97, c: T + 150e3 }); await US.idle(); const c5 = X.orders[m]; ok(A.size === 3 && c5 && Number(c5.count) * 0.98 <= 3.0, '$5 account: the 60% limit still holds'); }
+    BLOCK = 'standing down'; await US.onMessage(msg('4440001', '/contracts 1')); ok(A.size === 3 && /restarting/.test(last('4440001').text), 'a copy standing down changes nothing'); BLOCK = null;
+    await US.save(true); US = mk(); await US.load(); ok(US.U['4440001'].size === 3, 'the size survives a restart'); }
 
   console.log(`\nRESULT: ${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
 })().catch(e => { console.log('CRASH', e.stack); process.exit(1); });

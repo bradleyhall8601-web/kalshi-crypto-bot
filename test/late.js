@@ -143,7 +143,15 @@ W.shards = { 0: 0.66, 2: 0 };
   const g3 = market('KXSOL15M', 2.9, 0.94); await send('/_fasttick'); await wait(3500);
   const capd = W.orders.slice(r3c).find(o => o.ticker === g3.ticker);
   ok(capd && Number(capd.count) === 2, 'maxbet 2: a $100 account with lateper 1 still buys only 2 contracts (rule not proven)', JSON.stringify(capd));
-  await send('/set maxbet 0'); await send('/set lateper 15'); await wait(200); delete W.markets[g3.ticker];
+  // 12/26 Brad: size from Telegram — the picked size is the size bought, whatever the $-per-contract rule says
+  await send('/set maxbet 1'); await send('/set lateper 1000'); await send('/contracts 3'); await wait(300); ok(pinned().LATE_MAXN === 1 && /Go from 1 to 3 contracts/.test(msgs().slice(-1)[0]), '/contracts 3 asks first');
+  const tapZ = (from, data) => post({ callback_query: { id: 'z' + Math.random(), from: { id: from }, data, message: { chat: { id: 42 }, message_id: 900, date: 0, text: 'x' } } });
+  await tapZ(999, 'z|y|3|1'); await wait(300); ok(pinned().LATE_MAXN === 1, 'someone else\'s tap is ignored');
+  await tapZ(42, 'z|y|3|1'); await wait(500); ok(pinned().LATE_MAXN === 3 && pinned().LATE_EXACT === 1, 'Yes → 3, saved');
+  delete W.markets[g3.ticker]; const r3d = W.orders.length, g3b = market('KXXRP15M', 2.9, 0.94); await send('/_fasttick'); await wait(3500); const ex3 = W.orders.slice(r3d).find(o => o.ticker === g3b.ticker);
+  ok(ex3 && Number(ex3.count) === 3, 'the next real buy is 3 contracts', JSON.stringify(ex3)); delete W.markets[g3b.ticker];
+  await send('/contracts 1'); await wait(300); ok(pinned().LATE_MAXN === 1, 'going down is instant'); await send('/set exactsize 0');
+  await send('/set maxbet 0'); await send('/set lateper 15'); await wait(200);
 
   console.log('\n9. Hourly + daily: strike nearest the opening price, buy the leader with 12 min left; real money only after passing');
   const ladder = (ev, mins, mids) => mids.map((mid, i) => { const t = `${ev}-T${60000 + i * 500}`; const m = { ticker: t, event_ticker: ev, close_time: new Date(Date.now() + mins * 60e3).toISOString(), floor_strike: 60000 + i * 500, strike_type: 'greater_or_equal',
