@@ -50,6 +50,11 @@ const btn = (a, i = 0) => a.reply_markup.inline_keyboard[0][i].callback_data;
   ok(W.tg.some(x => x.method === 'sendMessage' && String(x.body.chat_id) === '999' && /private bot/i.test(x.body.text)), 'stranger gets "private bot" (v43: and the owner gets an access request, see test/users.js)');
   await post({ callback_query: { id: 'z', data: 'b|X|y|500|1', message: { chat: { id: 999 }, message_id: 1, date: 0 } } }); await wait(200);
   ok(W.orders.length === 0, 'stranger cannot press Buy');
+  { const e0 = W.tg.length, tapU = (chat, from, data) => post({ callback_query: { id: 'u' + Math.random(), from: { id: from }, data, message: { chat: { id: chat }, message_id: 778, date: 0, text: 'x' } } });
+    await tapU(999, 999, 'u|add|999'); await tapU(42, 999, 'u|add|999'); await wait(300);
+    ok(!W.tg.slice(e0).some(x => /answerCallbackQuery|editMessageText/.test(x.method) || (x.method === 'sendMessage' && /been added/.test(x.body.text || ''))), 'nobody but the owner can press the user-panel buttons (v43.32)');
+    await tapU(42, 42, 'u|list'); await wait(300); ok(W.tg.slice(e0).some(x => x.method === 'answerCallbackQuery'), 'the owner\'s tap is answered');
+    await send(post, '/users'); await wait(300); ok(/USERS/.test(lastMsg().text) && lastMsg().reply_markup && lastMsg().reply_markup.inline_keyboard.length > 0, '/users comes with buttons'); }
 
   console.log('\n3. Commands');
   { const h0 = msgs().length; await send(post, '/help'); await wait(300); const h = msgs().slice(h0).map(m => m.text);

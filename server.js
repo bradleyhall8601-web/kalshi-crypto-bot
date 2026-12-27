@@ -1314,7 +1314,7 @@ const PMU = polyus.create({ req, log, say: t => say(t), cfg: () => CFG, money, b
 const FADE = fade.create({ log, say: t => say(t), result: async t => String(((await kalshi('GET', `/markets/${t}`)).market || {}).result || '').toLowerCase() }); // v43.29: underdog test, paper only (fade.js)
 const PM5 = pm5.create({ req, log, say: t => say(t), money });
 PMU5 = polyus.create({ req, log, say: t => say(t), cfg: () => CFG, money, blocked: () => orderBlock(), win: 300, match: /up or down 5m/i, tag: '[5m]', name: '5-min, proven paper rule', rule: () => PM5.rule(), extraOpen: () => openOf(PMU) }); // v43.13: live WebSocket books (pmws.js)
-const USERS = users.create({ req, log, tg, say: t => say(t), cfg: () => CFG, money, cents, label, feeTotal, d, cnt, dbGet, dbPut, blocked: () => orderBlock(), secret: env.USERS_KEY || PEM || 'test-only', publicUrl: PUBLIC_URL, polyus, base: BASE, prefix: PREFIX, test: env.BOT_TEST === '1' }); // v43 (Brad 12/11 2:06 PM CT): other people use the bot with their own Telegram + Kalshi/Polymarket accounts; Brad stays the only admin // Polymarket US REAL money (Brad 12/11 10:01 AM CT, $35 funded): same rule; keys only in Render env
+const USERS = users.create({ req, log, tg, say: (t, x) => say(t, x), cfg: () => CFG, money, cents, label, feeTotal, d, cnt, dbGet, dbPut, blocked: () => orderBlock(), secret: env.USERS_KEY || PEM || 'test-only', publicUrl: PUBLIC_URL, polyus, base: BASE, prefix: PREFIX, test: env.BOT_TEST === '1' }); // v43 (Brad 12/11 2:06 PM CT): other people use the bot with their own Telegram + Kalshi/Polymarket accounts; Brad stays the only admin // Polymarket US REAL money (Brad 12/11 10:01 AM CT, $35 funded): same rule; keys only in Render env
 const OT = other.create({ kalshi, req, log, say: t => say(t), sayP: t => sayP(t), feeTotal, money, cents, cfg: () => CFG, save: () => saveSettings().catch(() => {}), realBuy: otherLive, quote: m => withLiveQuote(m) });
 async function flushConds() { // coins paused/cleared in the same scan share one message (one ETH drop paused all 9 coins = 18 messages on 11/25)
   const b = S.condBuf || []; if (!b.length) return; S.condBuf = [];
@@ -1992,6 +1992,12 @@ async function onUpdate(u) {
     const q = u.callback_query, chat = String(q.message?.chat?.id), mid = q.message?.message_id;
     if (chat !== OWNER) return;
     const [act, id] = String(q.data).split('|');
+    if (act === 'u') { // v43.32: the user panel's buttons — owner's chat only (checked above), and only when the owner's own account tapped
+      if (q.from && String(q.from.id) !== OWNER) return;
+      const r = await USERS.callback(q.data); await tg('answerCallbackQuery', { callback_query_id: q.id, text: r.toast || '' });
+      if (r.text) { log('TG (panel)', r.text.replace(/\s*\n\s*/g, ' ⏎ ').slice(0, 300)); await tg('editMessageText', { chat_id: chat, message_id: mid, text: r.text.slice(0, 4090), reply_markup: { inline_keyboard: r.kb || [] }, disable_web_page_preview: true }); }
+      return;
+    }
     if (act === 'ca' || act === 'cx') {
       const pr = proposals[id]; delete proposals[id];
       const ans = (t, line) => Promise.all([tg('answerCallbackQuery', { callback_query_id: q.id, text: t }), tg('editMessageText', { chat_id: chat, message_id: mid, text: (q.message.text || '') + '\n\n' + line })]);
@@ -2052,7 +2058,7 @@ async function onUpdate(u) {
     if (!OWNER_CODE || msg.text.trim().split(/\s+/)[1] !== OWNER_CODE) { log('rejected claim attempt from chat', chat); return tg('sendMessage', { chat_id: chat, text: 'Private bot.' }); }
     OWNER = chat; log(`OWNER_CHAT_ID=${chat}`); await say(`✅ You're connected as the owner. I'll send trade ideas here.\nSend /help for commands.`); await saveSettings(); return; }
   if (chat !== OWNER) return USERS.onMessage(msg); // users: their own status/pause/resume/link only — never owner commands, settings or Claude
-  { const ar = await USERS.admin(t, msg.text); if (ar !== null) return say(ar); } // owner: /adduser /users /pauseuser /resumeuser /removeuser /usersoff /userson
+  { const ar = await USERS.admin(t, msg.text); if (ar !== null) { const kb = USERS.keyboard(t); return say(ar, kb ? { reply_markup: { inline_keyboard: kb } } : {}); } } // owner: /adduser /users /pauseuser /resumeuser /removeuser /usersoff /userson
   if (t.startsWith('/pause')) { S.paused = true; await saveSettings(); return say('⏸ Paused.'); }
   if (t.startsWith('/resume')) { S.paused = false; await saveSettings(); return say('▶️ Running.'); }
   if (t.startsWith('/lock')) { S.unlocked = false; S.manualLock = true; await saveSettings(); return say(`🔒 Confirm mode locked. /auto to allow auto-trading at +$${CFG.UNLOCK_PROFIT} again.`); }
@@ -2185,11 +2191,12 @@ http.createServer((rq, rs) => {
   if (TG_TOKEN && PUBLIC_URL) { const r = await tg('setWebhook', { url: PUBLIC_URL + HOOK, secret_token: HOOK_SECRET, allowed_updates: ['message', 'callback_query'], drop_pending_updates: true }); log('webhook', JSON.stringify(r)); }
   if (TG_TOKEN) await tg('setMyCommands', { commands: USERS.userCommands }); // everyone else sees only the user commands
   if (TG_TOKEN && OWNER) await tg('setMyCommands', { scope: { type: 'chat', chat_id: OWNER }, commands: [
+    { command: 'users', description: 'Users: approve, pause, limits, remove' },
     { command: 'claude', description: 'Talk to Claude / ask for changes' }, { command: 'status', description: 'Money, profit & mode' },
     { command: 'stats', description: 'Prediction scorecard' }, { command: 'settings', description: 'See all settings' }, { command: 'set', description: 'Change a setting: /set trade 3' },
     { command: 'scan', description: 'Scan for trades now' }, { command: 'pause', description: 'Stop trading' }, { command: 'resume', description: 'Start again' },
     { command: 'lock', description: 'Stay in confirm mode' }, { command: 'auto', description: 'Allow auto-trading' }, { command: 'auto15', description: 'Auto 15-min trading on/off' }, { command: 'report', description: 'Today: trades, wins, losses, P&L' }, { command: 'news', description: 'Market-moving news + pauses' }, { command: 'research', description: 'What the self-test learned' }, { command: 'coins', description: 'Which coins/markets are live' }, { command: 'learn', description: 'Self-learning results per market' }, { command: 'bids', description: 'Resting limit bids' }, { command: 'paper', description: 'Practice-trading record' }, { command: 'why', description: 'Why it is/isn\'t trading 15-min now' }, { command: 'rollback', description: 'Undo last code change' },
-    { command: 'users', description: 'Users: list, add, pause, remove' }, { command: 'help', description: 'All commands' }] });
+    { command: 'help', description: 'All commands' }] });
   await loadSettings(); if (S.settingsReady) await Promise.race([dbLoad().catch(() => {}), new Promise(r => setTimeout(r, 12000))]); schedule();
   if (S.settingsReady) saveSettings().catch(() => {}); // mark this copy as the active one
   if (env.BOT_TEST !== '1') setInterval(() => leaseCheck().catch(() => {}), 15e3);

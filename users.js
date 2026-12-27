@@ -28,7 +28,7 @@ function create(o) {
   const KEY = crypto.hkdfSync('sha256', Buffer.from(String(secret || '')), Buffer.from('kbot-users-v1'), Buffer.from('creds'), 32);
   const U = {}; // chat id → user
   const live = {}; // chat id → { k: Kalshi client, pm: Polymarket instance } (decrypted only in memory)
-  const S = { ready: false, off: false, dirty: false, savedAt: 0, asked: {} };
+  const S = { ready: false, off: false, dirty: false, savedAt: 0, asked: {}, wait: {} }; // wait: people who asked to join and are not decided yet (kept in the database, no keys in it)
   const pause = ms => test || ms <= 0 ? Promise.resolve() : new Promise(r => setTimeout(r, ms));
   const ulog = (u, ...a) => log(`USER ${u.id}`, ...a);
   const send = async (id, text) => { const r = await tg('sendMessage', { chat_id: id, text: String(text).slice(0, 4000) }).catch(e => ({ ok: false, error: e.message }));
@@ -74,7 +74,9 @@ function create(o) {
   const blob = () => Object.fromEntries(Object.entries(U).map(([id, u]) => [id, { ...u, P: live[id] && live[id].pm ? live[id].pm.blob() : u.P }]));
   async function save(force = false) { if (!S.ready || (!S.dirty && !force) || blocked()) return; /* a copy standing down never overwrites the newer copy's users */ S.dirty = false; S.savedAt = now(); try { await dbPut('users', { at: now(), off: S.off, u: blob() }); } catch (e) { S.dirty = true; log('USERS save failed', e.message); } }
   function loadFrom(x) { if (x && x.u) { for (const [id, u] of Object.entries(x.u)) { U[id] = u; if (u.status === 'active') unlock(u); } S.off = !!x.off; } S.ready = true; }
-  async function load(hand) { if (S.ready) return; try { const x = hand || await dbGet('users'); loadFrom(x); log('USERS loaded', Object.keys(U).length, 'users,', Object.values(U).filter(u => u.status === 'active').length, 'active'); } catch (e) { log('USERS load failed', e.message, '— retry in 1 min'); setTimeout(load, test ? 200 : 60e3); } }
+  async function saveWait() { if (blocked()) return; try { await dbPut('users_wait', { at: now(), w: S.wait }); } catch (e) { log('USERS waiting list save failed', e.message); } }
+  async function load(hand) { if (S.ready) return; try { const x = hand || await dbGet('users'); loadFrom(x);
+    try { const w = await dbGet('users_wait'); if (w && w.w) S.wait = { ...w.w, ...S.wait }; } catch (e) { log('USERS waiting list load failed', e.message); } log('USERS loaded', Object.keys(U).length, 'users,', Object.values(U).filter(u => u.status === 'active').length, 'active'); } catch (e) { log('USERS load failed', e.message, '— retry in 1 min'); setTimeout(load, test ? 200 : 60e3); } }
   const dirty = () => { S.dirty = true; };
 
   // ---------- signup link ----------
@@ -83,7 +85,7 @@ function create(o) {
   const page = (title, body) => `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${esc(title)}</title><style>body{font:16px/1.5 system-ui,sans-serif;max-width:560px;margin:24px auto;padding:0 16px;color:#222}label{display:block;margin:14px 0 4px;font-weight:600}input,textarea{width:100%;box-sizing:border-box;padding:8px;font:14px monospace;border:1px solid #bbb;border-radius:6px}textarea{height:140px}button{margin-top:18px;padding:12px 18px;font-size:16px;border:0;border-radius:6px;background:#1a5;color:#fff;width:100%}.n{background:#fff6e0;border:1px solid #e8c873;padding:10px 12px;border-radius:6px;font-size:14px}h2{font-size:17px;margin-top:26px}</style></head><body><h1 style="font-size:22px">${esc(title)}</h1>${body}</body></html>`;
   function form(u) {
     return page('Link your accounts', `<p>Hi ${esc(u.name || '')}. Paste your own API keys below. They go straight to the bot, encrypted — not through Telegram. This link works once and expires in 30 minutes.</p>
-<div class="n"><b>Real money.</b> The bot places real bets in <i>your</i> account: at 12½ minutes into each 15-minute crypto market it buys the favorite if it's priced 90–99¢ (2 contracts at 95¢+, else 1), keeps open bets under 60% of your money, and stops for the day after losing half the day's starting money. Most bets win a few cents; a loss costs about a dollar. The strategy is <b>not proven profitable</b> — you can lose money. Not financial advice. You can pause in Telegram any time, or delete the key in your exchange account to cut access instantly.</div>
+<div class="n"><b>Real money.</b> The bot places real bets in <i>your</i> account: at 12½ minutes into each 15-minute crypto market it buys the favorite if it's priced ${Math.round(uMin(u) * 100)}–${Math.round((cfg().LATE_MAX || 0.99) * 100)}¢ (at most ${uMaxN(u)} contract${uMaxN(u) > 1 ? 's' : ''} per bet), keeps open bets under 60% of your money, and stops for the day after losing ${Math.round(uStop(u) * 100)}% of the day's starting money. Most bets win a few cents; a loss costs about a dollar. The strategy is <b>not proven profitable</b> — you can lose money. Not financial advice. You can pause in Telegram any time, or delete the key in your exchange account to cut access instantly.</div>
 <form method="post" autocomplete="off">
 <h2>Kalshi</h2><p style="font-size:14px">Kalshi → Account &amp; security → API keys → Create key. Copy the Key ID and the private key (the whole block, including the BEGIN/END lines).</p>
 <label>Kalshi Key ID</label><input name="kid" spellcheck="false">
@@ -127,7 +129,7 @@ function create(o) {
     ulog(u, 'linked', got.map(x => x.split(' (')[0]).join(' + '));
     out(200, page('Linked ✅', `<p>Linked: ${esc(got.join(', '))}. You can close this page.</p><p>The bot starts with the next 15-minute window and reports every buy and result in Telegram. Send /status there any time, or /pause to stop.</p>`));
     await send(u.id, `✅ Linked: ${got.join(', ')}.\nThe bot trades for you from the next 15-minute window. You'll get every buy and result here.\n/status – your results · /pause – stop · /resume – start again`);
-    await say(`👤 ${u.name || u.id} linked ${got.map(x => x.split(' (')[0]).join(' + ')} and is now active.`);
+    await say(`👤 ${u.name || u.id} linked ${got.map(x => x.split(' (')[0]).join(' + ')} and is now active.`, { reply_markup: { inline_keyboard: userKb(u.id) } });
     return true;
   }
 
@@ -272,7 +274,11 @@ function create(o) {
     if (!u || u.status === 'removed') {
       const name = [msg.from && msg.from.first_name, msg.from && msg.from.last_name].filter(Boolean).join(' ') || 'someone', un = msg.from && msg.from.username ? ' @' + msg.from.username : '';
       if (Object.keys(S.asked).length > 500) S.asked = {}; // v43.18: strangers' access requests can't grow memory without limit
-      if (!S.asked[id] || now() - S.asked[id] > 12 * 3600e3) { S.asked[id] = now(); await say(`👤 Access request: ${name}${un} (id ${id})\nTo let them use the bot: /adduser ${id} ${name.split(' ')[0]}`); }
+      const W = S.wait[id];
+      if (!(W && W.no) && (!S.asked[id] || now() - S.asked[id] > 3600e3)) { S.asked[id] = now(); // declined people never ring again; the others at most once an hour
+        const ks = Object.keys(S.wait); if (!W && ks.length >= 100) delete S.wait[ks.sort((x, y) => S.wait[x].at - S.wait[y].at)[0]];
+        S.wait[id] = { name: (name + un).slice(0, 60), first: name.split(' ')[0].slice(0, 40), at: now() }; await saveWait();
+        await say(`👤 Access request: ${name}${un} (id ${id})\nTap Approve to let them in. They then get their private link to connect their own account.\n(or type /adduser ${id} ${name.split(' ')[0]})`, { reply_markup: { inline_keyboard: askKb(id) } }); }
       await send(id, 'This is a private bot. Your request was sent to the owner — you\'ll get a message here once you\'re added.'); return true;
     }
     if (u.status === 'pending' || u.relink || t.startsWith('/link')) { if (!S.ready) return send(id, 'Starting up — try again in a minute.'), true;
@@ -282,14 +288,65 @@ function create(o) {
     if (t.startsWith('/status') || t.startsWith('/start')) { await status(u); return true; }
     await send(id, HELP); return true;
   }
+  // ---------- owner's buttons in Telegram (Brad 12/26 10:14 PM CT: "I need to be able to do it all from telegram easy") ----------
+  // Every button does exactly what the typed command does (it goes through admin()); the server only passes on taps from the owner's own chat.
+  const B = (text, ...p) => ({ text, callback_data: ['u', ...p].join('|') });
+  const askKb = id => [[B('✅ Approve', 'add', id), B('🚫 Decline', 'no', id)], [B('👥 All users', 'list')]];
+  const people = () => Object.values(U).filter(u => u.status !== 'removed');
+  const waiting = () => Object.entries(S.wait).filter(([id, w]) => !w.no && !(U[id] && U[id].status !== 'removed')).sort((x, y) => y[1].at - x[1].at).slice(0, 8);
+  const icon = u => u.status === 'active' ? (u.paused ? '⏸' : '🟢') : '⏳';
+  function listKb() {
+    const k = waiting().map(([id, w]) => [B(`✅ Approve ${w.first || id}`, 'add', id), B('🚫 Decline', 'no', id)]);
+    for (const u of people()) k.push([B(`${icon(u)} ${u.name || u.id}`, 'm', u.id)]);
+    k.push([B('➕ Invite someone', 'inv'), B('🔄 Refresh', 'list')]); if (people().length) k.push([S.off ? B('▶️ Resume all users', 'on') : B('⏸ Pause all users', 'off')]); return k;
+  }
+  function userKb(id) {
+    const u = U[id]; if (!u || u.status === 'removed') return listKb(); const k = [];
+    if (u.status === 'active') { const D = u.K && u.K.day; k.push([u.paused ? B('▶️ Resume', 'res', id) : B('⏸ Pause', 'pau', id), B('⚙️ Limits', 'lim', id)]); if (D && D.stopped && D.k === ctDay(now())) k.push([B('🔓 Lift day stop', 'stop', id)]); }
+    k.push([B(u.status === 'active' ? '🔗 Send a new key link' : '🔗 Send signup link again', 'add', id)], [B('🗑 Remove', 'rmq', id), B('⬅️ All users', 'list')]); return k;
+  }
+  const limKb = id => [[B('Floor 95¢', 'set', id, 'floor', 95), B('97¢', 'set', id, 'floor', 97), B('98¢', 'set', id, 'floor', 98)], [B('Day stop 10%', 'set', id, 'stop', 10), B('25%', 'set', id, 'stop', 25), B('50%', 'set', id, 'stop', 50)], [B('↩️ Normal limits', 'set', id, 'reset'), B('⬅️ Back', 'm', id)]];
+  function userText(u) { const K = u.K || { all: rec() }, D = K.day && K.day.k === ctDay(now()) ? K.day : rec(), P = live[u.id] && live[u.id].pm ? live[u.id].pm.state.all : null;
+    return `${icon(u)} ${u.name || '—'} (${u.id}) · ${u.status}${u.has && u.has.k ? ' · Kalshi' : ''}${u.has && u.has.p ? ' · Poly' : ''}${u.status === 'pending' ? '\n   approved, but has not connected an account yet' : ''}\n   ${uDesc(u)}\n   Kalshi today ${D.w}W·${D.n - D.w}L ${sgn(D.sum)} · all ${K.all.n} ${sgn(K.all.sum)}${P ? ` · Poly all ${P.n} ${sgn(P.sum)}` : ''}`; }
+  const keyboard = t => { const a = String(t || '').trim().split(/\s+/), c = a[0].replace(/@\w+$/, ''); return /^\/?users$|^\/users(on|off)$/.test(c) ? listKb() : /^\/(adduser|pauseuser|resumeuser|removeuser|resetstop|setuser)$/.test(c) ? userKb(a[1]) : null; }; // the buttons that go under a typed command's reply
+  let botName = '';
+  async function callback(data) { // one tap by the owner → { toast, text, kb }
+    const [, act, id, k, v] = String(data).split('|'), u = U[id], run = c => admin(c.toLowerCase(), c);
+    if (!S.ready) return { toast: 'Starting up — tap again in a minute' };
+    if (blocked()) return { toast: 'The bot is restarting — tap again in a minute' }; // a copy standing down could not save the change
+    const list = (toast, top) => ({ toast, text: (top ? top + '\n\n' : '') + listText(), kb: listKb() });
+    const one = (toast, top) => U[id] && U[id].status !== 'removed' ? { toast, text: (top ? top + '\n\n' : '') + userText(U[id]), kb: userKb(id) } : list(toast, top);
+    if (act === 'list') return list('Updated');
+    if (act === 'on' || act === 'off') return list('Done', await run('/users' + act));
+    if (act === 'inv') { if (!botName) { try { const me = await tg('getMe', {}); botName = (me && me.ok && me.result && me.result.username) || ''; } catch (e) { /* shown below */ } }
+      return { toast: '', text: botName ? `➕ INVITE SOMEONE\nSend them this link:\nhttps://t.me/${botName}\n\n1. They open it and press Start.\n2. You get an Approve button here.\n3. They get a private link to connect their own account.` : '➕ INVITE SOMEONE\nHave them open this bot in Telegram and press Start. You then get an Approve button here.', kb: [[B('⬅️ All users', 'list')]] }; }
+    if (!/^\d{4,15}$/.test(id || '')) return { toast: 'Unknown button' };
+    if (act === 'add') { const w = S.wait[id]; if (!w && (!u || u.status === 'removed')) return list('No longer waiting'); return one('Done', await run(`/adduser ${id}${!(u && u.name) && w ? ' ' + w.first : ''}`)); }
+    if (act === 'no') { if (u && u.status !== 'removed') return one('Already a user'); const w = S.wait[id] || { name: id, first: '', at: now() }; S.wait[id] = { ...w, no: 1 }; await saveWait(); return list('Declined', `🚫 ${w.name || id} declined. They won't ring you again.`); }
+    if (!u || u.status === 'removed') return list('No longer a user');
+    if (act === 'm') return one('');
+    if (act === 'pau') return one('Paused', await run(`/pauseuser ${id}`));
+    if (act === 'res') return one('Running', await run(`/resumeuser ${id}`));
+    if (act === 'stop') return one('Lifted', await run(`/resetstop ${id}`));
+    if (act === 'lim') return { toast: '', text: `⚙️ LIMITS\n${userText(u)}\n\nFloor = the lowest price the bot buys at. Day stop = the share of the day's money they can lose before it stops until midnight.`, kb: limKb(id) };
+    if (act === 'set') { const top = await run(`/setuser ${id} ${k}${v ? ' ' + v : ''}`); return { toast: 'Saved', text: top, kb: limKb(id) }; }
+    if (act === 'rmq') return { toast: '', text: `🗑 Remove ${u.name || id}?\nThe bot stops trading for them and deletes their keys. Open bets still settle in their own account.`, kb: [[B('🗑 Yes, remove', 'rm', id), B('⬅️ No, keep', 'm', id)]] };
+    if (act === 'rm') return list('Removed', await run(`/removeuser ${id}`));
+    return { toast: 'Unknown button' };
+  }
+  function listText() {
+    const xs = people(), w = waiting();
+    return `👥 USERS${S.off ? ' (⏸ all off)' : ''}\n${w.length ? `🔔 WAITING FOR YOU\n${w.map(([id, x]) => `• ${x.name} (${id}) · asked ${ctTime(x.at)} CT ${ctDay(x.at).slice(5).replace('-', '/')}`).join('\n')}\n\n` : ''}${xs.length ? xs.map(userText).join('\n') + '\n\nTap a name to manage them.' : 'No users yet. Tap Invite someone below.'}`;
+  }
   async function admin(t, raw) { // owner commands — returns a reply, or null when not a user command
     const a = String(raw || '').trim().split(/\s+/), cmd = t.split(/\s+/)[0].replace(/@\w+$/, '');
     if (cmd === '/adduser') {
       const id = a[1]; if (!/^-?\d{4,15}$/.test(id || '')) return 'Use: /adduser <telegram id> [name]  (the id is in the access request message)';
+      if (!S.ready) return 'Starting up — try again in a minute.'; // before the saved users are loaded an addition would be lost
       if (Object.values(U).filter(x => x.status !== 'removed').length >= MAX_USERS && !U[id]) return `User limit (${MAX_USERS}) reached.`;
       const u = U[id] = { ...(U[id] || {}), id, name: a.slice(2).join(' ').slice(0, 40) || (U[id] && U[id].name) || '', status: U[id] && U[id].status === 'active' ? 'active' : 'pending', created: (U[id] && U[id].created) || now() };
       const r = await send(id, `👋 You've been added to the trading bot.\n🔐 Connect your own Kalshi (and Polymarket US, if you have it) here — works once, expires in 30 minutes:\n${newLink(u)}\n\nYour keys go straight to the bot, encrypted. Never paste keys into Telegram.\n${HELP}`);
-      await save(true);
+      await save(true); if (S.wait[id]) { delete S.wait[id]; await saveWait(); }
       return r && r.ok ? `✅ ${u.name || id} added — signup link sent to them.` : `✅ ${u.name || id} added, but I couldn't message them yet: they must open the bot and press Start first. Then they'll get the link when they send /link.`;
     }
     if (cmd === '/removeuser' || cmd === '/pauseuser' || cmd === '/resumeuser') {
@@ -316,16 +373,12 @@ function create(o) {
       return `⚙️ ${u.name || u.id}: ${uDesc(u)}`;
     }
     if (cmd === '/usersoff' || cmd === '/userson') { S.off = cmd === '/usersoff'; dirty(); await save(true); return S.off ? '⏸ All users paused (your own trading is unchanged). /userson to resume.' : '▶️ Users trading again.'; }
-    if (cmd === '/users') {
-      const xs = Object.values(U).filter(u => u.status !== 'removed'); if (!xs.length) return '👥 No users yet. When someone messages the bot you get an access request with an /adduser command.';
-      return `👥 USERS${S.off ? ' (⏸ all off)' : ''}\n` + xs.map(u => { const K = u.K || { all: rec() }, D = K.day && K.day.k === ctDay(now()) ? K.day : rec(), P = live[u.id] && live[u.id].pm ? live[u.id].pm.state.all : null;
-        return `${u.status === 'active' ? (u.paused ? '⏸' : '🟢') : '⏳'} ${u.name || '—'} (${u.id}) · ${u.status}${u.has && u.has.k ? ' · Kalshi' : ''}${u.has && u.has.p ? ' · Poly' : ''}\n   ${uDesc(u)}\n   Kalshi today ${D.w}W·${D.n - D.w}L ${sgn(D.sum)} · all ${K.all.n} ${sgn(K.all.sum)}${P ? ` · Poly all ${P.n} ${sgn(P.sum)}` : ''}`; }).join('\n') + '\n/resetstop <id> · /setuser <id> floor 95 | max 1 | stop 25 | reset · /adduser <id> [name] · /pauseuser <id> · /resumeuser <id> · /removeuser <id> · /usersoff · /userson';
-    }
+    if (cmd === '/users' || /^users$/.test(cmd) && a.length === 1) return listText();
     return null;
   }
   const userCommands = [{ command: 'status', description: 'Your money and results' }, { command: 'pause', description: 'Stop buying' }, { command: 'resume', description: 'Start again' }, { command: 'link', description: 'Link your Kalshi / Polymarket keys' }, { command: 'help', description: 'Commands' }];
 
-  return { U, S, load, save, web, signal, idle, flush, tick, onMessage, admin, userCommands, enc, dec, newLink, kBuy, kSettle, handBlob: () => ({ at: now(), off: S.off, u: blob() }) };
+  return { U, S, load, save, web, signal, idle, flush, tick, onMessage, admin, callback, keyboard, userCommands, enc, dec, newLink, kBuy, kSettle, handBlob: () => ({ at: now(), off: S.off, u: blob() }) };
 }
 
 module.exports = { create, cleanPem };

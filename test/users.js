@@ -33,14 +33,14 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
     if (url.startsWith('https://gateway.polymarket.us')) return { markets: [] };
     throw new Error('unexpected url ' + url);
   };
-  const sent = [], owner = [], DB = new Map();
-  const tg = async (method, p) => { if (method === 'sendMessage') { if (p.chat_id === '9991234') return { ok: false, error: '403 blocked' }; sent.push(p); } return { ok: true }; };
+  const sent = [], owner = [], ownerX = [], DB = new Map();
+  const tg = async (method, p) => { if (method === 'sendMessage') { if (p.chat_id === '9991234') return { ok: false, error: '403 blocked' }; sent.push(p); } if (method === 'getMe') return { ok: true, result: { username: 'testbot' } }; return { ok: true }; };
   let BLOCK = null;
   const CFG = { LATE_MIN: 0.9, LATE_MAX: 0.99, LATE_GRACE: 0.01, LATE_PER: 15, LATE_MAXN: 2, MAX_OPEN_PCT: 0.6, POLY_LIVE: 1 };
   const money = x => (x < 0 ? '−$' : '$') + Math.abs(x).toFixed(2), cents = x => (Math.round(x * 1000) / 10) + '¢';
   const d = (o, k) => { const v = Number(o[k]); return Number.isInteger(v) ? v / 100 : v; };
   const cnt = (o, k = 'count') => Number(o[k]) || 0;
-  const mk = () => users.create({ req, tg, say: async t => { owner.push(t); }, cfg: () => CFG, money, cents, feeTotal: (c, p) => Math.ceil(0.07 * c * p * (1 - p) * 100 - 1e-9) / 100, d, cnt,
+  const mk = () => users.create({ req, tg, say: async (t, x) => { owner.push(t); ownerX.push(x); }, cfg: () => CFG, money, cents, feeTotal: (c, p) => Math.ceil(0.07 * c * p * (1 - p) * 100 - 1e-9) / 100, d, cnt,
     dbGet: async k => DB.has(k) ? JSON.parse(DB.get(k)) : null, dbPut: async (k, v) => { DB.set(k, JSON.stringify(v)); }, blocked: () => BLOCK, secret: PEM, publicUrl: 'https://bot.test', polyus, base: 'https://k.test', now: () => T, test: true });
   let US = mk(); await US.load();
   const msg = (id, text, from = { first_name: 'Ann', username: 'ann' }) => ({ chat: { id: Number(id), type: 'private' }, from, text });
@@ -159,6 +159,27 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
   ok(/removed; their keys were deleted/.test(await US.admin('/removeuser 5551234', '/removeuser 5551234')) && !US.U['5551234'].enc && !DB.get('users').includes('"enc"'), '/removeuser deletes their keys');
   const n8 = X.orders.length; await US.signal({ ticker: 'KXBTC15M-G', ev: 'KXBTC15M-G', side: 'yes', px: 0.97, c: T + 150e3 }); await US.idle(); ok(X.orders.length === n8, 'a removed user is never traded for');
   await US.onMessage(msg('5551234', '/status')); ok(/private bot/i.test(last('5551234').text), 'a removed user is a stranger again');
+
+  console.log('\n9. The owner runs everything with buttons (12/26)');
+  const btn = kb => (kb || []).flat(), has = (kb, d) => btn(kb).some(b => b.callback_data === d);
+  T += 2 * 3600e3; await US.onMessage(msg('7770001', '/start', { first_name: 'Pat', last_name: 'Doe' }));
+  const ax = ownerX[ownerX.length - 1]; ok(/Access request: Pat Doe/.test(owner[owner.length - 1]) && has(ax.reply_markup.inline_keyboard, 'u|add|7770001') && has(ax.reply_markup.inline_keyboard, 'u|no|7770001'), 'an access request comes with Approve and Decline buttons');
+  ok(/WAITING FOR YOU\n• Pat Doe \(7770001\)/.test(await US.admin('/users', '/users')) && has(US.keyboard('/users'), 'u|add|7770001'), '/users shows who is waiting, with an Approve button');
+  ok(await US.admin('users', 'users') !== null && await US.admin('users are cool', 'users are cool') === null, 'plain "users" opens the panel, a sentence does not');
+  US = mk(); await US.load(); ok(/WAITING FOR YOU\n• Pat Doe/.test(await US.admin('/users', '/users')), 'a waiting person survives a restart');
+  ok(US.U['7770001'] === undefined, 'nobody is let in without a tap');
+  let c = await US.callback('u|add|7770001'); ok(US.U['7770001'].status === 'pending' && US.U['7770001'].name === 'Pat' && /\/join\//.test(last('7770001').text) && /signup link sent/.test(c.text) && !/Pat Doe/.test(await US.admin('/users', '/users')), 'Approve → added by name, gets the private link, leaves the waiting list');
+  ok(!/\/join\//.test(c.text), 'the private link itself is never shown to the owner');
+  US.U['7770001'].status = 'active'; c = await US.callback('u|m|7770001'); ok(/Pat/.test(c.text) && has(c.kb, 'u|pau|7770001') && has(c.kb, 'u|lim|7770001') && has(c.kb, 'u|rmq|7770001'), 'a person\'s screen: pause, limits, remove');
+  await US.callback('u|pau|7770001'); const p1 = US.U['7770001'].paused; c = await US.callback('u|res|7770001'); ok(p1 && !US.U['7770001'].paused && has(c.kb, 'u|pau|7770001'), 'pause and resume by button');
+  c = await US.callback('u|set|7770001|floor|97'); ok(US.U['7770001'].cfg.min === 0.97 && /floor 97¢/.test(c.text), 'limits by button');
+  c = await US.callback('u|rmq|7770001'); ok(US.U['7770001'].status === 'active' && has(c.kb, 'u|rm|7770001'), 'Remove asks first');
+  await US.callback('u|rm|7770001'); ok(US.U['7770001'].status === 'removed', 'and removes only after "Yes"');
+  c = await US.callback('u|inv'); ok(/https:\/\/t\.me\/testbot/.test(c.text), 'Invite gives the link to send');
+  await US.onMessage(msg('7770002', '/start', { first_name: 'Spam' })); await US.callback('u|no|7770002'); T += 5 * 3600e3; const n9 = owner.length; await US.onMessage(msg('7770002', 'hi', { first_name: 'Spam' })); ok(owner.length === n9 && !/Spam/.test(await US.admin('/users', '/users')), 'a declined person never rings again');
+  c = await US.callback('u|add|123456789'); ok(US.U['123456789'] === undefined, 'a button for someone who never asked adds nobody');
+  BLOCK = 'a newer copy is running'; await US.callback('u|off'); ok(US.S.off === false, 'a copy that is standing down refuses taps instead of losing them'); BLOCK = null;
+  ok(btn(US.keyboard('/users')).every(b => Buffer.byteLength(b.callback_data) <= 64), 'button data fits Telegram\'s 64 bytes');
 
   console.log(`\nRESULT: ${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
 })().catch(e => { console.log('CRASH', e.stack); process.exit(1); });
