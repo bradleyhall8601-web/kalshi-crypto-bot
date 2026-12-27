@@ -25,6 +25,7 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
       if (path === '/portfolio/balance') return { balance: X.cash, balance_breakdown: X.sh ? Object.entries(X.sh).map(([k, v]) => ({ exchange_index: Number(k), balance: (v / 100).toFixed(4) })) : [{ exchange_index: 0, balance: (X.cash / 100).toFixed(4) }] };
       if (path === '/portfolio/intra_exchange_instance_transfer' && m === 'POST') { X.transfers.push(o.body); const c = Math.round(o.body.amount / 100); X.sh[o.body.source_exchange_shard] -= c; X.sh[o.body.destination_exchange_shard] = (X.sh[o.body.destination_exchange_shard] || 0) + c; return {}; }
       if (path.startsWith('/portfolio/settlements')) { X.setReads = (X.setReads || 0) + 1; return { settlements: X.settle || [], cursor: '' }; }
+      if (/^\/markets\/[^/]+\/orderbook/.test(path)) { const tk = path.split('/')[2], b = X.book && X.book[tk]; return b === undefined ? {} : { orderbook_fp: b === null ? {} : { yes_dollars: [[(1 - b).toFixed(4), '50.00']], no_dollars: [[(1 - b).toFixed(4), '50.00']] } }; }
       if (path.startsWith('/markets/')) { const tk = path.split('/')[2]; return { market: { ticker: tk, exchange_index: X.idx[tk] || 0, result: X.result[tk] || '', ...(X.ask && X.ask[tk] != null ? { yes_ask: X.ask[tk], no_ask: X.ask[tk] } : {}) } }; }
       if (path === '/portfolio/events/orders' && m === 'POST') { if (X.refuse) throw new Error('POST -> 400: refused'); if (X.sh && !((X.sh[o.body.exchange_index] || 0) >= Number(o.body.count) * 100)) throw new Error('POST -> 400: insufficient_balance'); X.orders.push(o.body); if (!X.fill) return { fill_count: '0.00' }; X.cash -= Math.round(Number(o.body.count) * (o.body.side === 'bid' ? Number(o.body.price) : 1 - Number(o.body.price)) * 100 + 1); return { fill_count: o.body.count, average_fill_price: o.body.price, average_fee_paid: '0.0050' }; }
       throw new Error('unexpected ' + path);
@@ -202,6 +203,10 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
     X.cash = 500; { const m = X.orders.length; A.K.pos = []; await tap('4440001', '4440001', 'us|y|3|2'); await US.signal({ ticker: 'KXBTC15M-Z5', ev: 'KXBTC15M-Z5', side: 'yes', px: 0.97, c: T + 150e3 }); await US.idle(); const c5 = X.orders[m]; ok(A.size === 3 && c5 && Number(c5.count) * 0.98 <= 3.0, '$5 account: the 60% limit still holds'); }
     BLOCK = 'standing down'; await US.onMessage(msg('4440001', '/contracts 1')); ok(A.size === 3 && /restarting/.test(last('4440001').text), 'a copy standing down changes nothing'); BLOCK = null;
     await US.save(true); US = mk(); await US.load(); ok(US.U['4440001'].size === 3, 'the size survives a restart'); }
+
+  { console.log('\n10b. The price re-check reads the order book, not the lagging market page (12/26 11:57 PM)'); X.cash = 20000; const go = async (t, px) => { const n = X.orders.length; await US.signal({ ticker: t, ev: t, side: 'no', px, c: T + 150e3 }); await US.idle(); return X.orders.length - n; };
+    X.ask = { ...(X.ask || {}), 'KXNEAR15M-Q1': 0.86, 'KXNEAR15M-Q2': 0.97, 'KXNEAR15M-Q3': 0.97 }; X.book = { 'KXNEAR15M-Q1': 0.958, 'KXNEAR15M-Q2': 0.70, 'KXNEAR15M-Q3': null };
+    ok(await go('KXNEAR15M-Q1', 0.958) === 2, 'page says 86¢, book says 95.8¢ → both users buy, like the owner'); ok(await go('KXNEAR15M-Q2', 0.97) === 0, 'page says 97¢, book already fell to 70¢ → nobody buys'); ok(await go('KXNEAR15M-Q3', 0.97) === 0, 'nobody selling → no order'); }
 
   console.log('\n11. When to get in, each account on its own (12/26 10:56 PM)');
   { const A = US.U['4440001'], B2 = US.U['4440002']; X.cash = 20000; for (const u of [A, B2]) u.K.pos = []; await US.callback('u|set|4440001|reset');

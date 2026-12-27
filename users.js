@@ -205,7 +205,11 @@ function create(o) {
     const why = blocked() || (S.off ? 'users off' : u.paused ? 'paused' : null); if (why) return;
     // Re-read the book right before the order, as the owner's buy does: a buy limit has no floor, and a user's order goes out seconds after
     // the signal (queue + cash reads). Live 12/12 7:27 AM CT: owner skipped XRP when it fell to 88¢; both users filled at 87–88¢ (floor 90¢).
-    const mq = (await L.k.call('GET', `/markets/${sig.ticker}`)).market || {}, ask = d(mq, sig.side === 'yes' ? 'yes_ask' : 'no_ask');
+    // v43.35: from the order book, like the owner's re-check. The market page lags it: live 12/26 11:57 PM it still said 86–94.6¢ for four coins the
+    // owner was filled on at 95.8–97¢ in the same seconds, so the users skipped them (and an old high price could just as well let a bad buy through).
+    let ask = NaN; { let ob = null; try { ob = (await L.k.call('GET', `/markets/${sig.ticker}/orderbook?depth=20`)).orderbook_fp || null; } catch (e) { ulog(u, 'book read failed', sig.ticker, hide(e)); }
+      if (ob) { const opp = (ob[sig.side === 'yes' ? 'no_dollars' : 'yes_dollars'] || []).filter(x => Number(x[1]) > 0).map(x => Number(x[0])).filter(x => x > 0); ask = opp.length ? Math.round((1 - Math.max(...opp)) * 1e4) / 1e4 : 0; } // 0 = nobody selling → skipped below
+      else { const mq = (await L.k.call('GET', `/markets/${sig.ticker}`)).market || {}; ask = d(mq, sig.side === 'yes' ? 'yes_ask' : 'no_ask'); } }
     if (ask === ask) {
       if (!(ask > 0) || ask < uMin(u) || ask > C.LATE_MAX) { ulog(u, 'skip', sig.ticker, sig.side, 'ask now', ask, 'outside', uMin(u), '–', C.LATE_MAX); return; }
       if (ask < 0.95 && count > 1 && !u.at) count = 1;
