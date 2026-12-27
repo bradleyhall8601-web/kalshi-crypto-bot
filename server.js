@@ -1313,7 +1313,7 @@ async function otherLive(m, side, px, name) {
 const sayP = t => CFG.CLEAN === 1 ? (log('TG practice (not sent)', String(t).replace(/\n/g, ' ⏎ ').slice(0, 900)), Promise.resolve()) : say(t); // practice/test news: Telegram only when CLEAN is 0, else the log + the 3-hourly update
 const PM = poly.create({ req, log, say: t => say(t), sayP: t => sayP(t), cfg: () => CFG, money }); // Polymarket paper (Brad 12/11 9:05 AM CT): same rule as real Kalshi money, no keys, no orders
 let PMU5 = null; const openOf = X => X ? X.state.p.reduce((s, x) => s + x.cost, 0) : 0;
-const PMU = polyus.create({ req, log, say: t => say(t), cfg: () => ownCfg(), money, blocked: () => orderBlock() || (S.paused ? 'paused by you' : null), /* 12/26: /pause used to stop Kalshi only */ startFeed: true, extraOpen: () => openOf(PMU5) });
+const PMU = polyus.create({ req, log, say: t => say(t), cfg: () => ownCfg(), money, blocked: () => orderBlock() || (S.paused ? 'paused by you' : null), /* 12/26: /pause used to stop Kalshi only */ startFeed: true, extraOpen: () => openOf(PMU5), kref: (coin, close, up) => { const k = (S.kxAt || {})[coin + '|' + close]; return k ? (up ? k.ya : k.na) : null; } });
 // v43.20: Polymarket 5-min — paper test of 6 rules (pm5.js); real 5-min buys only while one is proven (Brad 12/13 7:24 PM CT)
 const FADE = fade.create({ log, say: t => say(t), result: async t => String(((await kalshi('GET', `/markets/${t}`)).market || {}).result || '').toLowerCase() }); // v43.29: underdog test, paper only (fade.js)
 const PM5 = pm5.create({ req, log, say: t => say(t), money });
@@ -1354,6 +1354,7 @@ async function lateEntry(m, mins, k, cond) {
   if (!todo.length || S.paused || eventPause()) return;
   try { m = await withLiveQuote(m); } catch (e) { return; }
   const yb = d(m, 'yes_bid'), ya = d(m, 'yes_ask'), na = d(m, 'no_ask'); if (!(ya > 0 && na > 0 && yb >= 0)) { if (k && !(S.lateNoPx = S.lateNoPx || {})[k + '|' + m.event_ticker]) { S.lateNoPx[k + '|' + m.event_ticker] = 1; log('LATE skip', k, m.ticker, 'no seller on one side (already decided)', 'yes ask', ya, 'no ask', na); } return; } // 11/25 3:48 PM: 6 of 7 daily strikes were skipped without a word
+  { const c = (/^KX([A-Z]+)15M-/.exec(m.ticker) || [])[1]; if (c) { const K = S.kxAt = S.kxAt || {}; for (const x of Object.keys(K)) if (Date.now() - K[x].at > 8 * 3600e3) delete K[x]; K[c + '|' + Date.parse(m.close_time)] = { ya, na, at: Date.now() }; } } // Kalshi's price at the look, for the Polymarket comparison record (KREF, measuring only)
   const mid = (yb + ya) / 2; let side = null, px = null;
   if (mid >= 0.53) { side = 'yes'; px = ya; } else if (mid <= 0.47) { side = 'no'; px = na; }
   for (const [kk, t] of Object.entries(L.seen)) if (Date.now() - t > 6 * 3600e3) delete L.seen[kk];

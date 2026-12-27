@@ -59,7 +59,7 @@ async function settlementOf(slug, req, now) {
        v = Number(s && s.settlement), ok = v === 0 || v === 1; SETL.set(slug, { v: ok ? v : null, at: t }); return ok ? v : null; }
   catch (e) { if (/-> 404/.test(e.message)) return null; if (/-> 429/.test(e.message)) { GW_COOL = t + 20e3; SETL.set(slug, { v: null, at: t, lim: t }); } throw e; }
 }
-function create({ req: req0, log: log0 = () => {}, win = WIN, match = /up or down 15m/i, tag = '', name = '12½-minute, same rule as Kalshi', rule = null, extraOpen = () => 0, say = async () => {}, cfg = () => ({}), money = x => '$' + x.toFixed(2), env = process.env, now = () => Date.now(), blocked = () => null, startFeed = false, feed = undefined }) {
+function create({ req: req0, log: log0 = () => {}, win = WIN, match = /up or down 15m/i, tag = '', name = '12½-minute, same rule as Kalshi', rule = null, extraOpen = () => 0, say = async () => {}, cfg = () => ({}), money = x => '$' + x.toFixed(2), env = process.env, now = () => Date.now(), blocked = () => null, startFeed = false, feed = undefined, kref = null }) {
   const sign = signer(env.POLY_US_KEY_ID, env.POLY_US_SECRET);
   // v43.20: the same code also runs the 5-min markets (win 300) once a 5-min paper rule is proven — `rule()` then gives its entry seconds and
   // price band (inside the shared latemin/latemax), and returns null while nothing is proven (no real 5-min buys at all)
@@ -158,6 +158,10 @@ function create({ req: req0, log: log0 = () => {}, win = WIN, match = /up or dow
   function book(pos, upWon) {
     const won = pos.up === upWon, pl = r2(won ? pos.n * (1 - pos.px) - pos.fee : -pos.n * pos.px - pos.fee);
     for (const R of [state.all, pos.px >= 0.95 ? state.hi : state.lo, state.day]) { R.n++; if (won) R.w++; R.sum = r2(R.sum + pl); R.cost = r2(R.cost + pos.cost); }
+    if (kref) { // 12/27, measuring only (no bet changes): what Kalshi asked for the same side at the same look. Live 9:12 AM CT: ZEC Down was 98¢ here, 79¢ on Kalshi, and lost.
+      let k = null; try { k = kref(pos.coin, pos.c, pos.up); } catch (e) { /* counted as unknown */ }
+      const g = !(k > 0) ? 'un' : k >= 0.95 ? 'hi' : 'lo', R = (state.kx = state.kx || {})[g] = state.kx[g] || rec(); R.n++; if (won) R.w++; R.sum = r2(R.sum + pl); R.cost = r2(R.cost + pos.cost);
+      log('KREF', pos.slug, won ? 'won' : 'LOST', 'paid', pos.px, 'Kalshi', k > 0 ? k : '?', '|', ['hi', 'lo', 'un'].filter(x => state.kx[x]).map(x => `${x === 'hi' ? 'Kalshi 95¢+' : x === 'lo' ? 'Kalshi under 95¢' : 'unknown'} ${state.kx[x].w}W·${state.kx[x].n - state.kx[x].w}L ${state.kx[x].sum}`).join(' · ')); }
     if (!state.day.stopped && state.day.start > 0 && -state.day.sum >= 0.5 * state.day.start) { state.day.stopped = true; say(`🛑 POLYMARKET day stop: down ${money(-state.day.sum)} today (50% of ${money(state.day.start)}). Real Polymarket buys resume at midnight CT.`); }
     return { ...pos, won, pl };
   }
@@ -231,8 +235,8 @@ function create({ req: req0, log: log0 = () => {}, win = WIN, match = /up or dow
     const A = state.all, D = state.day.k === ctDay(now()) ? state.day : rec(), f = v => `${v >= 0 ? '+' : '−'}${money(Math.abs(v))}`;
     return `🟣 POLYMARKET REAL (${on() ? 'ON' : 'OFF — /set polylive 1'}; same rule as Kalshi)\n💰 Cash ${state.cash ? money(state.cash.cur) : '…'}\n📅 Today ${D.n} · ${D.w}W·${D.n - D.w}L · ${f(D.sum)}${state.day.stopped ? ' · 🛑 day stop' : ''}\n📊 All ${A.n} · ${A.w}W·${A.n - A.w}L · ${f(A.sum)} (95¢+ ${state.hi.n}: ${f(state.hi.sum)} · under 95¢ ${state.lo.n}: ${f(state.lo.sum)})\n⏳ ${state.p.length} open` + (state.last && now() - state.last.at < 3600e3 ? `\n⚠️ ${state.last.what}: ${state.last.msg}` : '');
   }
-  function blob() { return { all: state.all, hi: state.hi, lo: state.lo, day: state.day, p: state.p, noShort: state.noShort, noShortWhy: state.noShortWhy || '' }; }
-  function load(b) { if (!b || typeof b !== 'object') return; for (const k of ['all', 'hi', 'lo']) if (b[k] && typeof b[k].n === 'number') state[k] = { ...rec(), ...b[k] }; if (b.day && b.day.k) state.day = { ...rec(), start: 0, stopped: false, ...b.day }; if (Array.isArray(b.p)) state.p = b.p.filter(x => x && x.slug); state.noShort = b.noShortWhy ? (b.noShort || '') : ''; state.noShortWhy = b.noShortWhy || ''; /* v43.10: a flag saved without its reason came from the 429 defect — cleared */ for (const x of state.p) state.done[x.slug] = x.at || now(); }
+  function blob() { return { all: state.all, hi: state.hi, lo: state.lo, day: state.day, p: state.p, ...(state.kx ? { kx: state.kx } : {}), noShort: state.noShort, noShortWhy: state.noShortWhy || '' }; }
+  function load(b) { if (!b || typeof b !== 'object') return; for (const k of ['all', 'hi', 'lo']) if (b[k] && typeof b[k].n === 'number') state[k] = { ...rec(), ...b[k] }; if (b.day && b.day.k) state.day = { ...rec(), start: 0, stopped: false, ...b.day }; if (b.kx && typeof b.kx === 'object') state.kx = b.kx; if (Array.isArray(b.p)) state.p = b.p.filter(x => x && x.slug); state.noShort = b.noShortWhy ? (b.noShort || '') : ''; state.noShortWhy = b.noShortWhy || ''; /* v43.10: a flag saved without its reason came from the 429 defect — cleared */ for (const x of state.p) state.done[x.slug] = x.at || now(); }
   return { state, tick, settle, enter, markets, balance, selfCheck, lines, blob, load, live: on, hasKeys: () => !!sign };
 }
 

@@ -104,6 +104,12 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
     ok(orders.slice(o6).filter(o => /btc/.test(o.marketSlug)).length === 1 && logs.some(l => /no retry/.test(l)), 'no retry when the fresh price is more than 3¢ above the quote (98¢ vs 93¢)');
     dry = 1; bbo429 = 9; bbo['cpc-btc-updown-15m-x'] = null; const W4u = W4t + 900; T = (W4u + 900 - 150) * 1000; win(W4u); const o7 = orders.length; await S2.tick();
     ok(orders.slice(o7).filter(o => /btc/.test(o.marketSlug)).length === 2, 'if the best bid/offer read fails, the book is read instead and the retry still goes out'); bbo429 = 0; dry = 0; delete bbo['cpc-btc-updown-15m-x']; }
+  { // 12/27 KREF: what Kalshi asked for the same side, kept per result; measuring only
+    const K = {}, lg = [], Z = polyus.create({ req, env, cfg: () => C, now: () => T, log: (...a) => lg.push(a.join(' ')), feed: null, kref: (c, t, up) => K[`${c}|${t}|${up}`] });
+    const WK = W4 + 900 * 500; win(WK); shortOk = true; dry = 0; cash = 100; for (const k of Object.keys(books)) delete books[k]; books['cpc-btc-updown-15m-x'] = { bids: [lv(0.96, 30)], offers: [lv(0.97, 30)] };
+    T = (WK + 750) * 1000; const ok0 = orders.length; await Z.tick(); const p = Z.state.p[0]; ok(orders.length === ok0 + 1 && p, 'a Kalshi price reader never blocks or changes a bet');
+    K[`BTC|${p.c}|true`] = 0.79; polyus._resetSettle(); settle[p.slug] = 0; T = p.c + 120e3; await Z.settle(); delete settle[p.slug]; polyus._resetSettle(); ok(Z.state.kx && Z.state.kx.lo.n === 1 && Z.state.kx.lo.w === 0 && lg.some(l => /KREF .*LOST paid 0.97 Kalshi 0.79/.test(l)), 'a loss Kalshi had at 79¢ is filed under "Kalshi under 95¢"', lg.slice(-3).join(' | '));
+    const Z2 = polyus.create({ req, env, cfg: () => C, now: () => T, log: () => {}, feed: null }); Z2.load(JSON.parse(JSON.stringify(Z.blob()))); ok(Z2.state.kx.lo.n === 1, 'the comparison record survives a restart'); }
   { // 12/26: "get in at N%" — buys from the live feed as soon as the leading side reaches the number
     const fb = {}; const FK = { book: x => { const k = x.replace(/-w\w+$/, ''); return fb[k] ? { ...fb[k] } : null; }, healthy: () => true, want: () => {} };
     const CE = { ...C, LATE_MIN: 0.7, LATE_AT: 70, LATE_MAXN: 3 }, sd = [], E = polyus.create({ req, env, cfg: () => CE, now: () => T, say: async t => sd.push(t), log: (...a) => logs.push(a.join(' ')), feed: FK }), N = polyus.create({ req, env, cfg: () => C, now: () => T, log: () => {}, feed: FK });
