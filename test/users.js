@@ -203,5 +203,28 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
     BLOCK = 'standing down'; await US.onMessage(msg('4440001', '/contracts 1')); ok(A.size === 3 && /restarting/.test(last('4440001').text), 'a copy standing down changes nothing'); BLOCK = null;
     await US.save(true); US = mk(); await US.load(); ok(US.U['4440001'].size === 3, 'the size survives a restart'); }
 
+  console.log('\n11. When to get in, each account on its own (12/26 10:56 PM)');
+  { const A = US.U['4440001'], B2 = US.U['4440002']; X.cash = 20000; for (const u of [A, B2]) u.K.pos = []; await US.callback('u|set|4440001|reset');
+    const tap = (chat, from, data) => US.userTap({ id: 'q', from: { id: Number(from) }, data, message: { message_id: 1, chat: { id: Number(chat), type: 'private' } } });
+    const sig = (t, px, side = 'yes') => ({ ticker: 'KXSOL15M-' + t, ev: 'KXSOL15M-' + t, side, px, c: T + 600e3 }), early = async s => { US.early(s); await US.idle(); };
+    ok(US.earlyMin('X') === null, 'nobody set it → the bot does nothing extra');
+    await US.onMessage(msg('4440001', '/entry 70')); ok(A.at === undefined && /Get in at 70%/.test(last('4440001').text) && /more than 70 out of 100/.test(last('4440001').text), '/entry 70 asks first and says what it needs to win');
+    await tap('4440001', '4440002', 'ue|y|70|0'); ok(A.at === undefined, 'someone else\'s tap is ignored');
+    const o1 = owner.length; await tap('4440001', '4440001', 'ue|y|70|0'); ok(A.at === 70 && B2.at === undefined && /normal → 70%/.test(owner[o1]) && US.earlyMin('X') === 0.7, 'Yes → 70% for that user only, the owner is told');
+    let n = X.orders.length; await early(sig('E1', 0.68)); ok(X.orders.length === n, 'at 68% nothing happens');
+    await early(sig('E1', 0.71)); ok(X.orders.length === n + 1 && X.orders[n].price === '0.7200' && Number(X.orders[n].count) === US.U['4440001'].size && A.K.pos.some(p => p.ev === 'KXSOL15M-E1' && p.e === 70) && !B2.K.pos.length, 'at 71% the one who chose 70 buys, at the size they chose; the other account does not');
+    await early(sig('E1', 0.80)); ok(X.orders.length === n + 1, 'one buy per market');
+    n = X.orders.length; await US.signal(sig('E1', 0.97)); await US.idle(); ok(X.orders.length === n + 1 && B2.K.pos.length === 1, 'at 12½ minutes only the normal account buys that market');
+    n = X.orders.length; await US.signal(sig('E2', 0.75)); await US.idle(); ok(X.orders.length === n + 1 && B2.K.pos.length === 1, 'at 12½ minutes 75% is enough for the 70% account, not for the normal one');
+    A.paused = true; ok(US.earlyMin('X') === null, 'paused → no early buys'); A.paused = false; A.K.day.stopped = true; ok(US.earlyMin('X') === null, 'day stop → no early buys'); A.K.day.stopped = false;
+    X.refuse = true; n = X.orders.length; for (let i = 0; i < 6; i++) await early(sig('E3', 0.75)); X.refuse = false; ok(US.earlyMin('KXSOL15M-E3') === null, 'a market that keeps refusing is tried at most 3 times');
+    await tap('4440001', '4440001', 'ue|q|29'); await US.onMessage(msg('4440001', '/entry 100')); ok(A.at === 70 && /from 30 to 99/.test(last('4440001').text), 'only 30–99 is accepted');
+    await US.callback('u|set|4440001|floor|95'); await US.onMessage(msg('4440001', '/entry 60')); ok(A.at === 70 && /owner set your lowest price to 95%/.test(last('4440001').text) && US.earlyMin('X') === 0.95, 'a floor the owner set for someone still holds'); await US.callback('u|set|4440001|reset');
+    await US.save(true); US = mk(); await US.load(); ok(US.U['4440001'].at === 70, 'the setting survives a restart');
+    await US.onMessage(msg('4440002', '/menu')); const kb = last('4440002').reply_markup.inline_keyboard.flat().map(b => b.callback_data); ok(/YOUR BOT/.test(last('4440002').text) && ['um|st', 'ue|show', 'us|show', 'um|pau', 'um|link'].every(x => kb.includes(x)), '/menu has every action');
+    for (const d of [...kb, 'um|menu', 'ue|q|up', 'ue|q|down', 'ue|q|normal', 'us|q|up', 'us|q|down', 'us|menu', 'ue|menu']) if (await tap('4440002', '4440002', d) !== true) ok(false, 'button works: ' + d);
+    ok(US.U['4440002'].paused === true, 'every user button answers; Pause paused that account'); await tap('4440002', '4440002', 'um|res'); ok(!US.U['4440002'].paused && !US.U['4440001'].paused, 'Resume');
+    await US.onMessage(msg('4440001', '/entry normal')); ok(US.U['4440001'].at === undefined, 'back to normal is instant'); }
+
   console.log(`\nRESULT: ${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
 })().catch(e => { console.log('CRASH', e.stack); process.exit(1); });

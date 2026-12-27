@@ -54,6 +54,9 @@ const btn = (a, i = 0) => a.reply_markup.inline_keyboard[0][i].callback_data;
     await tapU(999, 999, 'u|add|999'); await tapU(42, 999, 'u|add|999'); await wait(300);
     ok(!W.tg.slice(e0).some(x => /answerCallbackQuery|editMessageText/.test(x.method) || (x.method === 'sendMessage' && /been added/.test(x.body.text || ''))), 'nobody but the owner can press the user-panel buttons (v43.32)');
     await tapU(42, 42, 'u|list'); await wait(300); ok(W.tg.slice(e0).some(x => x.method === 'answerCallbackQuery'), 'the owner\'s tap is answered');
+    await send(post, '/menu'); await wait(300); { const M = lastMsg(), kb = M.reply_markup.inline_keyboard.flat().map(b => b.callback_data); ok(/YOUR BOT/.test(M.text) && ['h|status', 'h|report', 'e|show', 'z|show', 'h|users', 'h|pause'].every(x => kb.includes(x)), '/menu has the owner\'s buttons', JSON.stringify(kb));
+      for (const d of [...kb, 'h|resume', 'e|q|up', 'z|q|up', 'e|menu', 'z|menu']) { const n = W.tg.length; await tapU(42, 42, d); await wait(d === 'h|status' || d === 'h|report' || d === 'h|realstats' ? 1500 : 300); const got = W.tg.slice(n); if (!got.some(x => x.method === 'answerCallbackQuery') || !got.some(x => x.method === 'sendMessage' || x.method === 'editMessageText')) ok(false, 'owner button answers: ' + d, JSON.stringify(got.map(x => x.method))); }
+      const n = W.tg.length; for (const d of kb) { await tapU(999, 999, d); await tapU(42, 999, d); } await wait(300); ok(!W.tg.slice(n).some(x => /answerCallbackQuery|editMessageText/.test(x.method)), 'and nobody else can press any of them'); }
     await send(post, '/users'); await wait(300); ok(/USERS/.test(lastMsg().text) && lastMsg().reply_markup && lastMsg().reply_markup.inline_keyboard.length > 0, '/users comes with buttons'); }
 
   console.log('\n3. Commands');

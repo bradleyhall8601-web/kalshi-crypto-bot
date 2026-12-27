@@ -104,6 +104,18 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
     ok(orders.slice(o6).filter(o => /btc/.test(o.marketSlug)).length === 1 && logs.some(l => /no retry/.test(l)), 'no retry when the fresh price is more than 3¢ above the quote (98¢ vs 93¢)');
     dry = 1; bbo429 = 9; bbo['cpc-btc-updown-15m-x'] = null; const W4u = W4t + 900; T = (W4u + 900 - 150) * 1000; win(W4u); const o7 = orders.length; await S2.tick();
     ok(orders.slice(o7).filter(o => /btc/.test(o.marketSlug)).length === 2, 'if the best bid/offer read fails, the book is read instead and the retry still goes out'); bbo429 = 0; dry = 0; delete bbo['cpc-btc-updown-15m-x']; }
+  { // 12/26: "get in at N%" — buys from the live feed as soon as the leading side reaches the number
+    const fb = {}; const FK = { book: x => { const k = x.replace(/-w\w+$/, ''); return fb[k] ? { ...fb[k] } : null; }, healthy: () => true, want: () => {} };
+    const CE = { ...C, LATE_MIN: 0.7, LATE_AT: 70, LATE_MAXN: 3 }, sd = [], E = polyus.create({ req, env, cfg: () => CE, now: () => T, say: async t => sd.push(t), log: (...a) => logs.push(a.join(' ')), feed: FK }), N = polyus.create({ req, env, cfg: () => C, now: () => T, log: () => {}, feed: FK });
+    const WE = W4 + 900 * 300; win(WE); shortOk = true; dry = 0; cash = 100; for (const k of Object.keys(books)) delete books[k]; for (const k of Object.keys(bbo)) delete bbo[k];
+    const set = (b, a) => { fb['cpc-btc-updown-15m-x'] = { bid: b, ask: a, bidSize: 30, askSize: 30, state: 'MARKET_STATE_OPEN' }; books['cpc-btc-updown-15m-x'] = { bids: [lv(b, 30)], offers: [lv(a, 30)] }; };
+    T = (WE + 10) * 1000; set(0.75, 0.76); const oe = orders.length; await E.tick(); ok(orders.length === oe, 'not in the first 30 seconds');
+    T = (WE + 60) * 1000; set(0.60, 0.61); await E.tick(); ok(orders.length === oe, '61% is under their 70%');
+    T += 10e3; set(0.71, 0.72); await N.tick(); ok(orders.length === oe, 'an account on normal does nothing early'); await E.tick();
+    ok(orders.length === oe + 1 && orders[oe].quantity === '3' && E.state.p.length === 1 && /your 70% setting/.test(sd[0]), '72% → buys right away at the size they picked', JSON.stringify(orders.slice(oe)));
+    T += 10e3; set(0.80, 0.81); await E.tick(); T = (WE + 750) * 1000; set(0.96, 0.97); await E.tick(); ok(orders.length === oe + 1, 'one buy per market, also at 12½ minutes');
+    const E2 = polyus.create({ req, env, cfg: () => CE, now: () => T, log: () => {}, feed: FK }); E2.load(E.blob()); await E2.tick(); ok(orders.length === oe + 1, 'a restart does not buy it twice');
+    polyus.create({ req, env, cfg: () => C, now: () => T, log: () => {}, feed: null }); }
   { // v43.13 live WebSocket feed: used when the REST book is rate-limited, and to price the retry
     const fb = {}, wanted = []; const FK = { book: x => { const k = x.replace(/-w\w+$/, ''); return fb[k] ? { ...fb[k] } : null; }, healthy: () => true, want: x => wanted.push(...x) };
     const H = polyus.create({ req, env, cfg: () => C, now: () => T, log: (...a) => logs.push(a.join(' ')), feed: FK }); shortOk = true; cash = 35;

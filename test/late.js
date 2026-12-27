@@ -150,6 +150,16 @@ W.shards = { 0: 0.66, 2: 0 };
   await tapZ(42, 'z|y|3|1'); await wait(500); ok(pinned().LATE_MAXN === 3 && pinned().LATE_EXACT === 1, 'Yes → 3, saved');
   delete W.markets[g3.ticker]; const r3d = W.orders.length, g3b = market('KXXRP15M', 2.9, 0.94); await send('/_fasttick'); await wait(3500); const ex3 = W.orders.slice(r3d).find(o => o.ticker === g3b.ticker);
   ok(ex3 && Number(ex3.count) === 3, 'the next real buy is 3 contracts', JSON.stringify(ex3)); delete W.markets[g3b.ticker];
+  // 12/26 Brad: "get in at N%" — his own setting
+  { const e1 = market('KXBTC15M', 9, 0.74), r0 = W.orders.length; await send('/_fasttick'); await wait(2500); ok(!W.orders.slice(r0).some(o => o.ticker === e1.ticker), 'normal setting: nothing 9 minutes before the close');
+    await send('/entry 70'); await wait(200); ok(!pinned().LATE_AT && /Get in at 70%/.test(msgs().slice(-1)[0]), '/entry 70 asks first'); await tapZ(999, 'e|y|70|0'); await wait(200); ok(!pinned().LATE_AT, 'a stranger cannot set it');
+    await tapZ(42, 'e|y|70|0'); await wait(500); ok(pinned().LATE_AT === 70, 'Yes → 70%, saved');
+    const e2 = market('KXDOGE15M', 9, 0.62); await send('/_fasttick'); await wait(3500); const b1 = W.orders.slice(r0).filter(o => o.ticker === e1.ticker);
+    ok(b1.length === 1 && Number(b1[0].count) === 3, 'now buys 75% nine minutes early, at the picked size', JSON.stringify(b1)); ok(!W.orders.slice(r0).some(o => o.ticker === e2.ticker), '63% is under 70% → waits');
+    await send('/_fasttick'); await wait(3000); ok(W.orders.slice(r0).filter(o => o.ticker === e1.ticker).length === 1, 'one buy per market');
+    e1.close_time = new Date(Date.now() + 2.4 * 60e3).toISOString(); await send('/_fasttick'); await wait(3000); ok(W.orders.slice(r0).filter(o => o.ticker === e1.ticker).length === 1, 'and not again at 12½ minutes');
+    await send('/pause'); await wait(200); const e3 = market('KXHYPE15M', 9, 0.80); await send('/_fasttick'); await wait(2500); ok(!W.orders.slice(r0).some(o => o.ticker === e3.ticker), '/pause stops early buys'); await send('/resume'); await wait(200);
+    await send('/entry normal'); await wait(300); ok(pinned().LATE_AT === 0, 'back to normal is instant'); for (const x of [e1, e2, e3]) delete W.markets[x.ticker]; }
   await send('/contracts 1'); await wait(300); ok(pinned().LATE_MAXN === 1, 'going down is instant'); await send('/set exactsize 0');
   await send('/set maxbet 0'); await send('/set lateper 15'); await wait(200);
 
@@ -559,7 +569,7 @@ W.shards = { 0: 0.66, 2: 0 };
   console.log('\n21. Locked rule + max 2 real bets per side (Brad 11/28 9:29 AM: "do what you think and know best")');
   for (const k of Object.keys(W.markets)) if (W.markets[k].status === 'open') delete W.markets[k];
   await send('/_livereset'); await send('/_champ m12'); await send('/set latelive 1'); await send('/set daystop 0'); await send('/set side2 1'); await send('/set lateauto 0'); await wait(300);
-  { const r = W.orders.length, a = market('KXSOL15M', 2.9, 0.85), b = market('KXETH15M', 2.9, 0.90), c = market('KXXRP15M', 2.9, 0.88);
+  { const r = W.orders.length, a = market('KXSOL15M', 2.9, 0.85), b = market('KXETH15M', 2.9, 0.90), c = market('KXXRP15M', 2.9, 0.88); b.close_time = c.close_time = a.close_time; // one window: created 1 ms apart they counted as different windows (12/26 flake)
     await send('/_fasttick'); await wait(6000);
     const got = W.orders.slice(r).map(o => o.ticker);
     ok(got.length === 2 && got.includes(b.ticker) && got.includes(c.ticker) && !got.includes(a.ticker), 'three coins on the same side: only the 2 priced highest get real money', JSON.stringify(got));

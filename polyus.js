@@ -93,6 +93,7 @@ function create({ req: req0, log: log0 = () => {}, win = WIN, match = /up or dow
 
   async function enter(m, close) {
     const C = cfg(), RR = R(), lo = Math.max(Number(C.LATE_MIN) || 0.9, RR ? RR.lo : 0), hi = Math.min(Number(C.LATE_MAX) || 0.99, RR ? RR.hi : 1), maxN = (C.LATE_MAXN | 0) || 2, slug = m.slug, coin = String(m.question).split(' ')[0].toUpperCase();
+    if (state.p.some(x => x.slug === slug)) return; // already in this market (an early buy survives a restart, state.done doesn't)
     state.done[slug] = now();
     // v43.14: live 12/12 4:27 PM the REST book (and its 20 s shared cache) showed SOL 93/94¢ while the live feed showed 96/98¢ — the IOC at
     // the REST price expired and the feed's price was right. So the live feed is the primary book; REST only when the feed has nothing.
@@ -118,7 +119,7 @@ function create({ req: req0, log: log0 = () => {}, win = WIN, match = /up or dow
     // under latemin, the order would fill under the approved floor, so skip. A crossed (bad) feed book proves nothing and is ignored.
     const veto = () => { const f = FEED && FEED.healthy() ? FEED.book(slug) : null; if (!f || (f.bid > 0 && f.ask > 0 && f.bid >= f.ask) || (f.state && f.state !== 'MARKET_STATE_OPEN')) return 0; const c = up ? f.ask : (f.bid > 0 ? r4(1 - f.bid) : 0); return c > 0 && c < lo ? c : 0; };
     if (src === 'rest' && veto()) return log('POLYUS skip', slug, up ? 'Up' : 'Down', `REST says ${px}, live feed says ${veto()}: under ${Math.round(lo * 100)}¢`);
-    let n = px >= 0.95 ? maxN : 1; n = Math.min(n, Math.floor(size)); if (n < 1) return log('POLYUS skip', slug, px, 'nobody offering a full contract');
+    let n = px >= 0.95 || Number(C.LATE_AT) > 0 ? maxN : 1; n = Math.min(n, Math.floor(size)); if (n < 1) return log('POLYUS skip', slug, px, 'nobody offering a full contract');
     const cash = state.cash && now() - state.cash.at < 120e3 ? state.cash : await balance(); rollDay(cash.cur);
     const open = state.p.reduce((s, x) => s + x.cost, 0) + (Number(extraOpen()) || 0), money0 = cash.bp + open;
     while (n > 0 && open + n * px + fee(n, px) > 0.6 * money0) n--;
@@ -188,6 +189,19 @@ function create({ req: req0, log: log0 = () => {}, win = WIN, match = /up or dow
     if (!on()) { if (rule && state.p.length) await settle(); return; } // a 5-min rule that stops being proven still settles its open bets
     const t = Math.floor(now() / 1000), start = Math.floor(t / W) * W, close = start + W, left = close - t, EX = EMAX(), EN = EMIN();
     if (FEED && left <= EX + 60 && left > EN && !state.done[`f${start}`]) { state.done[`f${start}`] = now(); try { FEED.want((await markets(close)).map(m => m.slug)); } catch (e) { err('feed markets', e); } } // subscribe a minute before buying
+    // "get in at N%" (12/26): from 30 s into the window until the normal look, buy the leading side as soon as the live feed prices it at N% or more. Feed only, no REST price reads.
+    const at = rule ? 0 : Number(cfg().LATE_AT) || 0;
+    if (at && FEED && FEED.healthy() && left <= W - 30 && left > EX && !(state.day.stopped && state.day.k === ctDay(now()))) {
+      const E = state.el && state.el.start === start ? state.el : (state.el = { start, list: [], at: 0, tr: {} });
+      if (!E.list.length && now() - E.at > 30e3) { E.at = now(); try { E.list = await markets(close); FEED.want(E.list.map(m => m.slug)); } catch (e) { err('early markets', e); } }
+      const got = [];
+      for (const m of E.list) { if (state.done[m.slug] || state.p.some(x => x.slug === m.slug) || (E.tr[m.slug] || 0) >= 3) continue;
+        const B = fbook(m.slug); if (!B) continue; const mid = (B.bid + B.ask) / 2, px = mid >= 0.53 ? B.ask : mid <= 0.47 ? r4(1 - B.bid) : 0; if (!(px >= at / 100) || px > (Number(cfg().LATE_MAX) || 0.99)) continue;
+        E.tr[m.slug] = (E.tr[m.slug] || 0) + 1;
+        try { const p = await enter(m, close); if (p && p.slug) got.push(p); } catch (e) { err(`early entry ${m.slug}`, e); }
+        if (!state.p.some(x => x.slug === m.slug)) delete state.done[m.slug]; } // not filled: later scans and the 12½-minute look may still buy it
+      if (got.length) await say(`🟣 POLYMARKET REAL BUY (your ${at}% setting)\n${got.map(x => `${x.up ? '⬆️' : '⬇️'} ${x.coin} ${mins}-min · ${ctTime(x.c - W * 1000)} · ${x.n} ${x.up ? 'UP' : 'DOWN'} @ ${Math.round(x.px * 1000) / 10}¢ = ${money(x.cost)}`).join('\n')}`);
+    }
     if (left <= EX && left >= EN && !state.done[`w${start}`]) {
       state.done[`w${start}`] = now();
       if (state.day.stopped && state.day.k === ctDay(now())) log('POLYUS skip window — day stop');
