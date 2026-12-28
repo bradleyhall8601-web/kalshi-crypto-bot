@@ -63,7 +63,7 @@ function cleanPem(raw) { // accept the key pasted any way (spaces, \n, one line)
 
 function create(o) {
   const { req, log = () => {}, tg, say = async () => {}, cfg = () => ({}), money, cents, label = t => t, feeTotal, d, cnt,
-    dbGet, dbPut, blocked = () => null, secret, publicUrl = '', polyus, base, prefix = '/trade-api/v2', now = () => Date.now(), test = false } = o;
+    dbGet, dbPut, dbOpen = () => true, blocked = () => null, secret, publicUrl = '', polyus, base, prefix = '/trade-api/v2', now = () => Date.now(), test = false } = o;
   const KEY = crypto.hkdfSync('sha256', Buffer.from(String(secret || '')), Buffer.from('kbot-users-v1'), Buffer.from('creds'), 32);
   const U = {}; // chat id → user
   const live = {}; // chat id → { k: Kalshi client, pm: Polymarket instance } (decrypted only in memory)
@@ -309,7 +309,7 @@ function create(o) {
         if (!u.atNote && L.k && !(l15 <= 220 && l15 >= 90)) { try { const A = await kAllTime(u, true); u.atNote = 1; dirty();
           await send(u.id, `📊 YOUR ACCOUNT ALL-TIME\nYour Kalshi account since you joined (${sinceTxt(u)}): ${sgn(A.v)} over ${A.n} settled bet${A.n === 1 ? '' : 's'} — real profit/loss, straight from Kalshi's records (payouts minus cost and fees).\nFrom now on every 🧾 RESULTS message ends with your all-time, the same as the owner's.`); ulog(u, 'ALLTIME note', A.n, A.v); } catch (e) { ulog(u, 'all-time read failed', hide(e)); } } }
       for (const [id, L] of Object.entries(live)) if (L.pm) { const j = JSON.stringify(L.pm.blob()); if (j !== L.pj) { if (L.pj !== undefined) dirty(); L.pj = j; } } // Polymarket state changes inside the module
-      if (S.dirty && now() - S.savedAt > (test ? 0 : 15 * 60e3)) await save(); // Neon free plan: few writes (restarts hand users over directly)
+      if (S.dirty && now() - S.savedAt > (test ? 0 : 15 * 60e3) && dbOpen()) await save(); // Neon free plan: few writes (restarts hand users over directly)
     } finally { busy = false; }
   }
 

@@ -231,5 +231,11 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
     ok(US.U['4440002'].paused === true, 'every user button answers; Pause paused that account'); await tap('4440002', '4440002', 'um|res'); ok(!US.U['4440002'].paused && !US.U['4440001'].paused, 'Resume');
     await US.onMessage(msg('4440001', '/entry normal')); ok(US.U['4440001'].at === undefined, 'back to normal is instant'); }
 
+  { // v43.37: routine saves wait for the database window; what a person just did is saved at once
+    let open = false, puts = 0; const D2 = new Map(DB);
+    const U2 = users.create({ req, tg, say: async () => {}, cfg: () => CFG, money, cents, label: x => x, feeTotal: () => 0.01, d, cnt, dbGet: async k => D2.has(k) ? JSON.parse(D2.get(k)) : null, dbPut: async (k, v) => { puts++; D2.set(k, JSON.stringify(v)); }, dbOpen: () => open, blocked: () => null, secret: 'test-only', publicUrl: 'https://bot.test', polyus, base: 'https://k.test', now: () => T, test: true });
+    let has = false; U2.enc && (has = true); await U2.load(); const p0 = puts; U2.S.dirty = true; await U2.tick(); const shut = puts - p0; open = true; U2.S.dirty = true; await U2.tick();
+    ok(has && shut === 0 && puts === p0 + 1, 'routine save waits for the database window, then happens once', `${shut} ${puts - p0}`);
+    open = false; U2.S.dirty = true; await U2.save(true); ok(puts === p0 + 2, 'a change a person made is saved at once, window or not'); }
   console.log(`\nRESULT: ${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
 })().catch(e => { console.log('CRASH', e.stack); process.exit(1); });

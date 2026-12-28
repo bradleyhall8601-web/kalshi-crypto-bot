@@ -6,6 +6,7 @@ const zlib = require('zlib');
 const research = require('./research');
 const news = require('./news');
 const other = require('./other');
+const { dbWindow } = require('./dbwin');
 const poly = require('./poly');
 const polyus = require('./polyus');
 const pm5 = require('./pm5');
@@ -182,7 +183,7 @@ async function saveSettingsNow() {
   if (text.length > 4090) { blob.PAPERS = { ...blob.PAPERS, late: lateBlob(1, false) }; blob.LANES = Object.fromEntries(Object.entries(blob.LANES || {}).map(([k, v]) => [k, { ...v, r: (v.r || []).slice(-3) }])); blob.NPS = (blob.NPS || []).slice(-1); text = zip(); if (Date.now() - (S.trimLog || 0) > 3600e3) { S.trimLog = Date.now(); log('SETTINGS: recent-result lists trimmed to fit (no room)'); } } // last history-only trim: never settings, live records, positions or anchors
   if (Date.now() - (S.sizeLog || 0) > 3600e3 || (text.length > 4050 && Date.now() - (S.sizeLog || 0) > 300e3)) { S.sizeLog = Date.now(); log('SETTINGS SIZE', text.length, 'of 4096'); }
   if (text.length > 4090) { if (Date.now() - (S.bigWarn || 0) > 3600e3) { S.bigWarn = Date.now(); log('SETTINGS TOO BIG', text.length, 'chars — not saved'); say('⚠️ Settings too big to save — tell Claude.').catch(() => {}); } return; }
-  if (DB.on && (text !== S.bkText || Date.now() - (S.bkAt || 0) > 600e3)) { S.bkText = text; S.bkAt = Date.now(); dbPut('settings', { text, at: Date.now() }).catch(e => { S.bkText = ''; log('SETTINGS Neon copy failed', e.message); }); } // v43.20 backup of the pin
+  if (DB.on && (text !== S.bkText || Date.now() - (S.bkAt || 0) > 600e3) && (dbOpen() || !S.bkAt)) { S.bkText = text; S.bkAt = Date.now(); dbPut('settings', { text, at: Date.now() }).catch(e => { S.bkText = ''; log('SETTINGS Neon copy failed', e.message); }); } // v43.20 backup of the pin
   if (pinnedId) { const r = await tg('editMessageText', { chat_id: OWNER, message_id: pinnedId, text }); if (r.ok || /not modified/.test(r.error || '')) return;
     // 11/29 7:13 PM: Telegram timed out and every failed edit posted a brand-new settings message (and a timed-out send can arrive several times) — flooding the chat. Post a new copy only when Telegram says the pinned one is really gone.
     if (!/-> 400/.test(r.error || '') || !/not found|can't be edited|MESSAGE_ID_INVALID/i.test(r.error || '')) { S.saveMiss = (S.saveMiss || 0) + 1; if (Date.now() - (S.saveMissLog || 0) > 600e3) { S.saveMissLog = Date.now(); log('SETTINGS save skipped — Telegram not answering, will retry', S.saveMiss); } if (!S.saveRetryT) S.saveRetryT = setTimeout(() => { S.saveRetryT = null; saveSettings().catch(() => {}); }, env.BOT_TEST === '1' ? 300 : 60e3); return; } }
@@ -399,8 +400,13 @@ const BOOT = { id: crypto.randomUUID().slice(0, 8), at: Date.now() };
 // Settings, the live record, real positions and the one-active-copy lease stay in the pinned message. If Neon is down, everything works exactly as before.
 const DB_URL = env.BOT_TEST === '1' ? '' : String(env.DATABASE_URL || '').trim();
 const DB = { on: !!DB_URL || (env.BOT_TEST === '1' && env.FAKE_DB === '1'), fake: env.BOT_TEST === '1' && env.FAKE_DB === '1' ? new Map() : null, fail: false, loaded: false, okAt: 0, wroteAt: 0, pending: null, timer: null, errLog: 0, okLog: 0 };
-const DB_EVERY = env.BOT_TEST === '1' ? 2000 : 30 * 60e3; // write at most every 30 min: the free plan's 100 compute-hours/month allow about 3× this
-async function dbq(query, params = []) { // returns rows (array mode, raw text values)
+const DB_EVERY = env.BOT_TEST === '1' ? 2000 : 20 * 60e3; // history: once per database window (twice an hour, see dbwin.js)
+const dbOpen = () => env.BOT_TEST === '1' || dbWindow();
+async function dbq(query, params = []) { try { const r = await dbqRaw(query, params); DB.badAt = 0; return r; } catch (e) { dbBad(e); throw e; } }
+function dbBad(e) { // v43.37: say it when the database stays down (12/27: it was off for 9 hours and only the log knew)
+  const t = Date.now(); if (!DB.badAt) DB.badAt = t; if (t - DB.badAt < 25 * 60e3 || t - (DB.badSaid || 0) < 24 * 3600e3) return; DB.badSaid = t;
+  say(`⚠️ The bot's database isn't answering (${String(e.message).slice(0, 60)}). Trading continues from memory, but a restart now would stop your users until it's back. Tell Claude.`).catch(() => {}); }
+async function dbqRaw(query, params = []) { // returns rows (array mode, raw text values)
   const u = new URL(DB_URL.replace(/^postgres(ql)?:/i, 'https:'));
   const r = await fetch(`https://api.${u.hostname.replace(/^[^.]+\./, '')}/sql`, { method: 'POST', signal: AbortSignal.timeout(15000), headers: { 'Neon-Connection-String': DB_URL, 'Neon-Raw-Text-Output': 'true', 'Neon-Array-Mode': 'true', 'Content-Type': 'application/json' }, body: JSON.stringify({ query, params: params.map(String) }) });
   if (!r.ok) throw new Error(`database HTTP ${r.status}`); // never log the reply or the connection string
@@ -412,7 +418,8 @@ const dbHealthy = () => DB.on && DB.loaded && Date.now() - DB.okAt < 2 * 3600e3;
 async function dbFlush() { if (!DB.pending || !DB.loaded || S.standby) return; const x = DB.pending; DB.pending = null; clearTimeout(DB.timer); DB.timer = null;
   try { await dbPut('extras', { at: Date.now(), ...x }); DB.wroteAt = DB.okAt = Date.now(); if (Date.now() - DB.okLog > 6 * 3600e3) { DB.okLog = Date.now(); log('DB saved history', JSON.stringify(Object.fromEntries(Object.entries(x).map(([k, v]) => [k, v ? JSON.stringify(v).length : 0])))); } }
   catch (e) { DB.pending = DB.pending || x; DB.wroteAt = Date.now(); DB.okAt = 0; /* not healthy: the pinned copy keeps the history again */ if (Date.now() - DB.errLog > 3600e3) { DB.errLog = Date.now(); log('DB save failed', e.message); } } }
-function dbQueue(x) { if (!DB.on || !DB.loaded) return; DB.pending = x; const due = DB.wroteAt + DB_EVERY - Date.now(); if (due <= 0) dbFlush(); else if (!DB.timer) DB.timer = setTimeout(dbFlush, due); }
+function dbQueue(x) { if (!DB.on || !DB.loaded) return; DB.pending = x; dbTry(); }
+function dbTry() { const due = DB.wroteAt + DB_EVERY - Date.now(); if (due <= 0 && dbOpen()) return dbFlush(); if (!DB.timer) DB.timer = setTimeout(() => { DB.timer = null; if (DB.pending) dbTry(); }, Math.max(50, due > 0 ? Math.min(due, 60e3) : 60e3)); }
 async function dbLoad() { // after the pinned settings: fill back the history the pinned copy left out (never replaces anything newer in memory)
   if (!DB.on || DB.loaded) return;
   try { const x = await dbGet('extras'); DB.loaded = true; DB.okAt = Date.now(); const got = [];
@@ -1318,7 +1325,7 @@ const PMU = polyus.create({ req, log, say: t => say(t), cfg: () => ownCfg(), mon
 const FADE = fade.create({ log, say: t => say(t), result: async t => String(((await kalshi('GET', `/markets/${t}`)).market || {}).result || '').toLowerCase() }); // v43.29: underdog test, paper only (fade.js)
 const PM5 = pm5.create({ req, log, say: t => say(t), money });
 PMU5 = polyus.create({ req, log, say: t => say(t), cfg: () => CFG, money, blocked: () => orderBlock(), win: 300, match: /up or down 5m/i, tag: '[5m]', name: '5-min, proven paper rule', rule: () => PM5.rule(), extraOpen: () => openOf(PMU) }); // v43.13: live WebSocket books (pmws.js)
-const USERS = users.create({ req, log, tg, say: (t, x) => say(t, x), cfg: () => CFG, money, cents, label, feeTotal, d, cnt, dbGet, dbPut, blocked: () => orderBlock(), secret: env.USERS_KEY || PEM || 'test-only', publicUrl: PUBLIC_URL, polyus, base: BASE, prefix: PREFIX, test: env.BOT_TEST === '1' }); // v43 (Brad 12/11 2:06 PM CT): other people use the bot with their own Telegram + Kalshi/Polymarket accounts; Brad stays the only admin // Polymarket US REAL money (Brad 12/11 10:01 AM CT, $35 funded): same rule; keys only in Render env
+const USERS = users.create({ req, log, tg, say: (t, x) => say(t, x), cfg: () => CFG, money, cents, label, feeTotal, d, cnt, dbGet, dbPut, dbOpen, blocked: () => orderBlock(), secret: env.USERS_KEY || PEM || 'test-only', publicUrl: PUBLIC_URL, polyus, base: BASE, prefix: PREFIX, test: env.BOT_TEST === '1' }); // v43 (Brad 12/11 2:06 PM CT): other people use the bot with their own Telegram + Kalshi/Polymarket accounts; Brad stays the only admin // Polymarket US REAL money (Brad 12/11 10:01 AM CT, $35 funded): same rule; keys only in Render env
 const OT = other.create({ kalshi, req, log, say: t => say(t), sayP: t => sayP(t), feeTotal, money, cents, cfg: () => CFG, save: () => saveSettings().catch(() => {}), realBuy: otherLive, quote: m => withLiveQuote(m) });
 async function flushConds() { // coins paused/cleared in the same scan share one message (one ETH drop paused all 9 coins = 18 messages on 11/25)
   const b = S.condBuf || []; if (!b.length) return; S.condBuf = [];
@@ -2142,6 +2149,7 @@ async function onUpdate(u) {
   if (env.BOT_TEST === '1' && t.startsWith('/_paperadd ')) { const [, tk0, side, px] = t.split(/\s+/), tk = tk0.toUpperCase(); S.paper.pos = (S.paper.pos || []).concat([{ t: tk, ev: tk.replace(/-[^-]+$/, ''), side, px: +px, c: Date.now() - 10 * 60e3, p: 0.5, kind: 'take' }]); return; }
   if (env.BOT_TEST === '1' && t === '/_lateblob') { await say(`LATEBLOB full:${!!lateBlob().sw} trimmed:${!!lateBlob(10, false).sw} last:${!!lateBlob(1, false).sw}`); return; }
   if (env.BOT_TEST === '1' && t === '/_schist') { await say(`SCHIST ${(S.sc.hist || []).length}`); return; }
+  if (env.BOT_TEST === '1' && t === '/_dbbad') { DB.badAt = Date.now() - 10 * 60e3; dbBad(new Error('database HTTP 402')); DB.badAt = Date.now() - 30 * 60e3; dbBad(new Error('database HTTP 402')); dbBad(new Error('database HTTP 402')); return; }
   if (env.BOT_TEST === '1' && t.startsWith('/_dbfail ')) { DB.fail = t.endsWith(' 1'); return; }
   if (env.BOT_TEST === '1' && t === '/_dbflush') { DB.wroteAt = 0; await saveSettingsNow(); await dbFlush(); return; }
   if (env.BOT_TEST === '1' && t === '/_reloadsettings') { S.settingsReady = false; await loadSettings().catch(e => settingsRetry(e.message)); return say(`SETSTATE ready:${!!S.settingsReady} paper:${CFG.PAPER} latemin:${CFG.LATE_MIN}`); } // tests: a restart's settings read
@@ -2453,7 +2461,7 @@ if (env.BOT_TEST !== '1') {
   setTimeout(pollNews, 20e3); setInterval(pollNews, 2 * 60e3);
   setTimeout(() => PMU.selfCheck().catch(() => {}), 25e3);
   let pmBusy = false, pmReady = false; const pmTry = async () => { if (pmReady) return; if (await pmTakeOver() || Date.now() - BOOT.at > 45e3) { pmReady = true; await USERS.load(); } }; setInterval(async () => { if (pmBusy || S.standby || !S.settingsReady) return; if (!pmReady) { pmBusy = true; try { await pmTry(); } finally { pmBusy = false; } if (!pmReady) return; } pmBusy = true; { const n0 = PMU.state.p.length; try { await PMU.tick(); } catch (e) { log('POLYUS failed', e.message); } if (CFG.LATE_AT > 0 && PMU.state.p.length > n0) saveSettings().catch(() => {}); /* an early bet stays open for minutes: saved at once, so a crash can't buy it twice */ } try { await PMU5.tick(); } catch (e) { log('POLYUS 5m failed', e.message); } try { await PM5.tick(); } catch (e) { log('POLY5 failed', e.message); } try { await PM.tick(); } catch (e) { log('POLY failed', e.message); } try { await USERS.tick(); await USERS.idle(); await USERS.flush(); } catch (e) { log('USERS failed', e.message); } finally { pmBusy = false; } }, 10e3); // Polymarket paper: buys at 12½ min, settles from Polymarket's resolution
-  let noteBusy = false, noteLast = '', cmdLast = ''; setInterval(async () => { if (noteBusy || S.standby || !S.settingsReady || !DB.on) return; noteBusy = true; // v42.8: Claude's 2-hour check reports reach Telegram through Neon (no keys leave Render)
+  let noteBusy = false, noteLast = '', cmdLast = ''; setInterval(async () => { if (noteBusy || S.standby || !S.settingsReady || !DB.on || !dbOpen()) return; noteBusy = true; // v42.8: Claude's 2-hour check reports reach Telegram through Neon (no keys leave Render)
     try { const c = await dbGet('claude_cmd'); if (c && c.id && c.id !== cmdLast && /^\/resetstop -?\d{4,15}$/.test(String(c.cmd || ''))) { cmdLast = c.id; await dbq("delete from bot_state where k = 'claude_cmd'"); const r = await USERS.admin('/resetstop', c.cmd); await say('🤖 Claude (on your request): ' + r); } } catch (e) { log('CMD failed', e.message); } // v43.8: the only command Claude can send is /resetstop (Brad 12/11 10:13 PM: "Reset jerms stop now")
     try { const n = await dbGet('claude_note'); if (n && n.id && n.text && n.id !== noteLast) { noteLast = n.id; await dbq("delete from bot_state where k = 'claude_note'"); await say('🤖 COO CHECK (Claude)\n' + String(n.text).slice(0, 3500)); } }
     catch (e) { log('NOTE failed', e.message); } finally { noteBusy = false; } }, 60e3);

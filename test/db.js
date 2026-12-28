@@ -29,5 +29,12 @@ W.pinned = '⚙️ BOT SETTINGS (do not unpin)\n' + JSON.stringify({ v: 26, SERI
   b = pinnedBlob();
   ok(!b.DBX && b.PAPERS && b.PAPERS.late && b.PAPERS.late.sw, 'database down: the pinned message keeps the history again (works as before)', JSON.stringify(b.PAPERS && b.PAPERS.late).slice(0, 200));
   ok(!msgs().some(m => /postgres|neon\.tech|password/i.test(m)), 'no database address or password in any Telegram message');
+  await send('/_dbbad'); const dbw = msgs().filter(m => /database isn't answering/.test(m));
+  ok(dbw.length === 1 && /restart now would stop your users/.test(dbw[0]), 'database down 30 min: one warning, not at 10 min and not repeated', dbw.length);
+  // free plan: 100 compute-hours a month at 0.25 = 400 awake hours; the database sleeps after 5 quiet minutes (12/27: awake all month, cut off on the 27th)
+  const { dbWindow } = require('../dbwin'); let last5 = -1e9, awake = 0; const t0 = Date.parse('2027-01-01T00:00:00Z');
+  for (let m = 0; m < 31 * 1440; m++) { if (dbWindow(t0 + m * 60e3)) last5 = m; if (m - last5 <= 5) awake++; }
+  ok(awake / 60 * 0.25 < 75, 'routine database work in its windows uses under 75 of the 100 free hours in a 31-day month', (awake / 60 * 0.25).toFixed(1));
+  ok(dbWindow(Date.parse('2027-01-01T13:51:30Z')) && dbWindow(Date.parse('2027-01-01T13:21:00Z')) && !dbWindow(Date.parse('2027-01-01T13:35:00Z')), 'open at :50–:59 (check reports) and :20–:22, closed otherwise');
   console.log(`\nRESULT: ${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
 })();
