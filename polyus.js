@@ -59,7 +59,7 @@ async function settlementOf(slug, req, now) {
        v = Number(s && s.settlement), ok = v === 0 || v === 1; SETL.set(slug, { v: ok ? v : null, at: t }); return ok ? v : null; }
   catch (e) { if (/-> 404/.test(e.message)) return null; if (/-> 429/.test(e.message)) { GW_COOL = t + 20e3; SETL.set(slug, { v: null, at: t, lim: t }); } throw e; }
 }
-function create({ req: req0, log: log0 = () => {}, win = WIN, match = /up or down 15m/i, tag = '', name = '12½-minute, same rule as Kalshi', rule = null, extraOpen = () => 0, say = async () => {}, cfg = () => ({}), money = x => '$' + x.toFixed(2), env = process.env, now = () => Date.now(), blocked = () => null, startFeed = false, feed = undefined, kref = null }) {
+function create({ req: req0, log: log0 = () => {}, win = WIN, match = /up or down 15m/i, tag = '', name = '12½-minute, same rule as Kalshi', rule = null, extraOpen = () => 0, say = async () => {}, cfg = () => ({}), money = x => '$' + x.toFixed(2), env = process.env, now = () => Date.now(), blocked = () => null, startFeed = false, feed = undefined, kref = null, know = null }) {
   const sign = signer(env.POLY_US_KEY_ID, env.POLY_US_SECRET);
   // v43.20: the same code also runs the 5-min markets (win 300) once a 5-min paper rule is proven — `rule()` then gives its entry seconds and
   // price band (inside the shared latemin/latemax), and returns null while nothing is proven (no real 5-min buys at all)
@@ -125,6 +125,9 @@ function create({ req: req0, log: log0 = () => {}, win = WIN, match = /up or dow
     while (n > 0 && open + n * px + fee(n, px) > 0.6 * money0) n--;
     if (n < 1 || n * px + fee(n, px) > cash.bp - 0.5) return log('POLYUS skip', slug, 'room', r2(cash.bp), 'open', r2(open));
     const why = blocked(); if (why) return log('POLYUS skip', slug, why);
+    // v43.38: the 12/27 rule, set before the data came in: "once 30 of these bets have settled, skip them if the group is losing". At 30 (12/28 12:01 PM CT): 28W·2L, down $0.76.
+    // So the normal-look buy asks Kalshi's live book for the same side first; under the floor there = no buy here. No answer in time changes nothing (the bet goes out as before).
+    if (know && !(Number(C.LATE_AT) > 0)) { let k = null; try { k = await know(coin, close * 1000, up); } catch (e) { /* no answer */ } if (k > 0 && k < Math.min(lo, 0.95)) return log('POLYUS skip', slug, up ? 'Up' : 'Down', `${Math.round(px * 1000) / 10}¢ here, ${Math.round(k * 1000) / 10}¢ on Kalshi`); }
     // live 12/11 11:57: IOC at exactly the quoted price expired unfilled 3 of 3 — like Kalshi, allow 1¢ of grace, then one re-quote and retry up to 3¢ above the quote (never past latemax)
     const place = async (yp, q) => { const lim = r4(up ? Math.min(hi, yp + 0.01) : Math.max(1 - hi, yp - 0.01));
       const body = { marketSlug: slug, side: up ? 'BID' : 'ASK', price: { value: lim.toFixed(3), currency: 'USD' }, quantity: String(q), time_in_force: 'TIME_IN_FORCE_IMMEDIATE_OR_CANCEL' };

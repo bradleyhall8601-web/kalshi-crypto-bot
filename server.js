@@ -1320,7 +1320,10 @@ async function otherLive(m, side, px, name) {
 const sayP = t => CFG.CLEAN === 1 ? (log('TG practice (not sent)', String(t).replace(/\n/g, ' ⏎ ').slice(0, 900)), Promise.resolve()) : say(t); // practice/test news: Telegram only when CLEAN is 0, else the log + the 3-hourly update
 const PM = poly.create({ req, log, say: t => say(t), sayP: t => sayP(t), cfg: () => CFG, money }); // Polymarket paper (Brad 12/11 9:05 AM CT): same rule as real Kalshi money, no keys, no orders
 let PMU5 = null; const openOf = X => X ? X.state.p.reduce((s, x) => s + x.cost, 0) : 0;
-const PMU = polyus.create({ req, log, say: t => say(t), cfg: () => ownCfg(), money, blocked: () => orderBlock() || (S.paused ? 'paused by you' : null), /* 12/26: /pause used to stop Kalshi only */ startFeed: true, extraOpen: () => openOf(PMU5), kref: (coin, close, up) => { const k = (S.kxAt || {})[coin + '|' + close]; return k ? (up ? k.ya : k.na) : null; } });
+// v43.38: Kalshi's live price for the same coin, window and side, read just before a real Polymarket buy (at most 1.5 s; null = no answer)
+const KX15 = new Map(); // coin|close ms → Kalshi market, noted by the scan even while Kalshi buying is paused
+async function kxNow(coin, close, up) { const m = KX15.get(coin + '|' + close); if (!m) return null; let t; try { const q = await Promise.race([withLiveQuote(m), new Promise(r => { t = setTimeout(r, 1500, null); })]); return q ? d(q, up ? 'yes_ask' : 'no_ask') : null; } finally { clearTimeout(t); } }
+const PMU = polyus.create({ req, log, say: t => say(t), cfg: () => ownCfg(), money, blocked: () => orderBlock() || (S.paused ? 'paused by you' : null), /* 12/26: /pause used to stop Kalshi only */ startFeed: true, extraOpen: () => openOf(PMU5), kref: (coin, close, up) => { const k = (S.kxAt || {})[coin + '|' + close]; return k ? (up ? k.ya : k.na) : null; }, know: kxNow });
 // v43.20: Polymarket 5-min — paper test of 6 rules (pm5.js); real 5-min buys only while one is proven (Brad 12/13 7:24 PM CT)
 const FADE = fade.create({ log, say: t => say(t), result: async t => String(((await kalshi('GET', `/markets/${t}`)).market || {}).result || '').toLowerCase() }); // v43.29: underdog test, paper only (fade.js)
 const PM5 = pm5.create({ req, log, say: t => say(t), money });
@@ -1702,6 +1705,7 @@ async function scan(fast) {
       if (prev.said === 'P' && Date.now() - prev.clearAt >= 3 * 60e3) { (S.condBuf = S.condBuf || []).push({ on: false, coin: coinName }); prev.said = 'C'; }
     }
     if (cond[product].problems.length && isFast(series)) S.stats.last15[series] = { blocked: cond[product].problems.join('; '), at: Date.now() };
+    if (isFast(series)) { const c = (/^KX([A-Z]+)15M$/.exec(series) || [])[1]; if (c) for (const m of markets) KX15.set(c + '|' + Date.parse(m.close_time), m); if (KX15.size > 60) for (const k of KX15.keys()) if (Number(k.split('|')[1]) < now) KX15.delete(k); }
     if (cond[product].problems.length) for (const m of markets) { const mins = (Date.parse(m.close_time) - now) / 60000; if (inWindow(m, mins)) { const W1 = S.win[m.event_ticker] || (S.win[m.event_ticker] = { label: label(m.ticker).replace(/ ≥ \$[\d,.]+/, ''), series, close: Date.parse(m.close_time), best: null }); W1.blocked = cond[product].problems[0]; } }
     if (cond[product].problems.length) { if (env.BOT_DEBUG === '1') log('COND', product, cond[product].problems.join('; '));
       S.condWarn = S.condWarn || {}; if (!S.condWarn[product] || Date.now() - S.condWarn[product] > 15 * 60e3) { S.condWarn[product] = Date.now(); log('CONDITIONS BLOCK', product, cond[product].problems.join('; '), '|', cond[product].allPx || ''); } continue; }
@@ -2149,6 +2153,7 @@ async function onUpdate(u) {
   if (env.BOT_TEST === '1' && t.startsWith('/_paperadd ')) { const [, tk0, side, px] = t.split(/\s+/), tk = tk0.toUpperCase(); S.paper.pos = (S.paper.pos || []).concat([{ t: tk, ev: tk.replace(/-[^-]+$/, ''), side, px: +px, c: Date.now() - 10 * 60e3, p: 0.5, kind: 'take' }]); return; }
   if (env.BOT_TEST === '1' && t === '/_lateblob') { await say(`LATEBLOB full:${!!lateBlob().sw} trimmed:${!!lateBlob(10, false).sw} last:${!!lateBlob(1, false).sw}`); return; }
   if (env.BOT_TEST === '1' && t === '/_schist') { await say(`SCHIST ${(S.sc.hist || []).length}`); return; }
+  if (env.BOT_TEST === '1' && t === '/_kxnow') { const o = []; for (const k of KX15.keys()) { const [c, x] = k.split('|'); if (Number(x) > Date.now()) try { o.push(`${k}=${await kxNow(c, Number(x), true)}/${await kxNow(c, Number(x), false)}`); } catch (e) { /* a settled test market */ } } return say('KXNOW ' + o.join(' ')); }
   if (env.BOT_TEST === '1' && t === '/_dbbad') { DB.badAt = Date.now() - 10 * 60e3; dbBad(new Error('database HTTP 402')); DB.badAt = Date.now() - 30 * 60e3; dbBad(new Error('database HTTP 402')); dbBad(new Error('database HTTP 402')); return; }
   if (env.BOT_TEST === '1' && t.startsWith('/_dbfail ')) { DB.fail = t.endsWith(' 1'); return; }
   if (env.BOT_TEST === '1' && t === '/_dbflush') { DB.wroteAt = 0; await saveSettingsNow(); await dbFlush(); return; }

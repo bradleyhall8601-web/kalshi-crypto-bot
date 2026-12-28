@@ -229,6 +229,8 @@ W.shards = { 0: 0.66, 2: 0 };
   const h9 = market('KXBTC15M', 2.9, 0.80);
   await send('/_fasttick'); await wait(3000);
   ok(await m125open() === k0 && L('m12').pos.some(o => o.t === h9.ticker), '12th-minute enters at 2.9 min left; 12½-minute waits', last());
+  { W.live = W.live || {}; W.live[h9.ticker] = { ...h9, yes_bid_dollars: '0.9200', yes_ask_dollars: '0.9300' }; await send('/_kxnow'); await wait(500);
+    const x = last(), hit = x.split(' ').find(s => s.startsWith('BTC|' + Date.parse(h9.close_time) + '=')); ok(hit && /=0\.93\/0\.08/.test(hit), 'Kalshi price for a Polymarket buy: live book of the same coin and window, both sides', x); delete W.live[h9.ticker]; }
   h9.close_time = new Date(Date.now() + 2.4 * 60e3).toISOString();
   await send('/_fasttick'); await wait(3000);
   ok(await m125open() === k0 + 1, '12½-minute enters at 2.4 min left (12:36 into the window)', last());
