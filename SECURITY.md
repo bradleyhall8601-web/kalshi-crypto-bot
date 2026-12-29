@@ -1,7 +1,8 @@
 # Security
 
-- No secrets are stored in this repository. All keys live only in Render environment variables.
-- Only the owner's Telegram chat can control the bot. Claiming it requires a private one-time code; every other chat is ignored and logged.
+- No secrets are stored in this repository. The owner's keys live only in Render environment variables.
+- Only the owner's Telegram chat can control the bot. Everyone else is ignored unless the owner approves them, and approved users can only see and control their own account.
+- Users' exchange keys are entered through a one-time private link and stored encrypted (AES-256-GCM).
 - Telegram webhook calls are verified with a secret header; the public URL reveals nothing.
-- Code changes requested through `/claude` deploy only after the owner taps Approve, and can be undone with `/rollback`.
-- If a key is ever exposed: revoke it at its source (Kalshi, Telegram @BotFather `/revoke`, Anthropic console, GitHub tokens) and replace it in Render.
+- The bot cannot change its own code. Changes are made in this repository, tested, then deployed.
+- If a key is ever exposed: revoke it at its source (Kalshi, Polymarket, Telegram @BotFather `/revoke`) and replace it in Render.

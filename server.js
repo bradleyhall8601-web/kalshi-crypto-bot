@@ -7,9 +7,7 @@ const research = require('./research');
 const news = require('./news');
 const other = require('./other');
 const { dbWindow } = require('./dbwin');
-const poly = require('./poly');
 const polyus = require('./polyus');
-const pm5 = require('./pm5');
 const fade = require('./fade');
 const users = require('./users');
 
@@ -162,7 +160,7 @@ function saveSettings() { saveChain = saveChain.then(saveSettingsNow, saveSettin
 async function saveSettingsNow() {
   if (!OWNER || !S.settingsReady || S.standby) return; // never overwrite saved records with defaults, or from a copy that has been replaced
   const blob = {}; for (const x of Object.values(SETTINGS)) blob[x.key] = CFG[x.key]; blob.SERIES = CFG.SERIES; blob.manualLock = S.manualLock; blob.paused = S.paused; blob.v = 47; if (S.manAll) blob.MANA = S.manAll; blob.OWNER = { id: BOOT.id, at: BOOT.at }; blob.REST = S.rest; blob.PAPERS = { r: S.paper.r, tot: S.paper.tot, pos: S.paper.pos, bids: S.paper.bids, since: S.paper.since, old: S.paper.old, late: lateBlob() }; blob.LANES = S.lanes; blob.CALFIT = S.cal; blob.SC = S.sc; blob.LED = S.led; blob.SETL = S.setlTs; blob.LRN = S.learn; blob.NPS = (S.pauseStories || []).slice(-30); blob.OT = OT.blob(); // stories already paused for survive restarts; weather/sports practice records
-  if (DB.on && DB.loaded) { const late = (blob.PAPERS && blob.PAPERS.late) || {}; dbQueue({ poly: PM.blob(), polyus: PMU.blob(), poly5: PM5.blob(), polyus5: PMU5.blob(), fade: FADE.blob(), sw: late.sw || null, otp: (blob.OT && blob.OT.p) || [], schist: (S.sc && S.sc.hist) || [], lrn: blob.LRN || null });
+  if (DB.on && DB.loaded) { const late = (blob.PAPERS && blob.PAPERS.late) || {}; dbQueue({ polyus: PMU.blob(), fade: FADE.blob(), sw: late.sw || null, otp: (blob.OT && blob.OT.p) || [], schist: (S.sc && S.sc.hist) || [], lrn: blob.LRN || null });
     if (dbHealthy()) { const l2 = { ...late }; delete l2.sw; blob.PAPERS = { ...blob.PAPERS, late: l2 }; if (blob.OT && blob.OT.p) blob.OT = OT.blob(false); if (blob.SC) blob.SC = { ...blob.SC, hist: [] }; delete blob.LRN; blob.DBX = 1; } } // that history lives in Neon (dbLoad fills it back)
   const J = () => JSON.stringify(blob, (k, v) => typeof v === 'number' && !Number.isInteger(v) ? Math.round(v * 1e4) / 1e4 : v); // 11/30: float noise (0.41818181818181815) filled the 4,096-char message (4,089 at 10:48 AM) — 4 decimals is plenty
   let text = '⚙️ BOT SETTINGS (do not unpin)\n' + J();
@@ -216,20 +214,9 @@ async function loadSettings() {
     const blob = zi >= 0 ? JSON.parse(zlib.inflateRawSync(Buffer.from(pm.text.slice(zi + 3).trim(), 'base64')).toString()) : JSON.parse(pm.text.slice(pm.text.indexOf('{')));
     for (const x of Object.values(SETTINGS)) if (typeof blob[x.key] === 'number') CFG[x.key] = blob[x.key];
     if (Array.isArray(blob.SERIES) && blob.SERIES.length) CFG.SERIES = blob.SERIES;
-    if (!(blob.v >= 10) && env.BOT_TEST !== '1') { CFG.TRADE_PCT = 0.06; CFG.DAILY_MIN_EQUITY = 50; CFG.MAKER = 1; CFG.KELLY = 0.5; setTimeout(saveSettings, 2000); } // grow-and-last sizing + limit bids
     if (blob.REST && typeof blob.REST === 'object') S.rest = blob.REST;
     if (Array.isArray(blob.NPS)) S.pauseStories = blob.NPS.filter(x => x && x.title && Date.now() - x.at < news.VENUE_MS);
     if (blob.PAPERS && typeof blob.PAPERS === 'object') S.paper = { r: blob.PAPERS.r || [], tot: blob.PAPERS.tot || null, pos: blob.PAPERS.pos || [], bids: blob.PAPERS.bids || {}, since: blob.PAPERS.since || Date.now(), old: blob.PAPERS.old || null, late: blob.PAPERS.late || undefined };
-    if (!(blob.v >= 11) && env.BOT_TEST !== '1') { CFG.PAPER = 1; S.paper.since = Date.now(); setTimeout(() => { saveSettings(); say('📄 PAPER TRADING ON — no real money is spent from now on. The bot keeps scanning every market and grades every trade it would have made against Kalshi\'s real results. It switches back to real money by itself after 50+ paper trades averaging +2¢ or better per contract. /paper shows the record.'); }, 3000); }
-    if (!(blob.v >= 16) && env.BOT_TEST !== '1' && blob.v >= 15) { CFG.LATE_LIVE = 1; CFG.LATE_STOP = 10000; const LV = lateState().live; delete LV.stopped; LV.base = LV.sum; setTimeout(() => { saveSettings(); say('💵 REAL MONEY BACK ON — 12th-minute strategy, no loss limit (your call, 11/24 8:40 PM).\n🛡 Still never more than 60% of the money in open bets at once.\n⚠️ With no loss limit it can lose the whole balance. /set latelive 0 stops it anytime; /set latestop 5 puts a limit back.'); }, 4500); } // Brad 11/24 8:40 PM: "Take the loss limit off… keep it live"
-    if (!(blob.v >= 15) && env.BOT_TEST !== '1') { CFG.LATE_LIVE = 1; setTimeout(() => { saveSettings(); say(`💵 REAL MONEY ON — 12th-minute strategy (your go, 11/24)\n⏰ Every 15-min market, all 9 coins: at the 12th minute it buys whichever side is winning, with real money.\n📏 Size: 1 contract per coin for every ${money(CFG.LATE_PER)} in the account — grows as the account grows.\n🛡 Never more than ${Math.round(CFG.MAX_OPEN_PCT * 100)}% of the money in open bets at once; turns itself off if it loses ${money(CFG.LATE_STOP)} in total.\n📄 Main strategy stays paper. /paper shows both. /set latelive 0 stops it anytime.`); }, 4500); } // Brad 11/24: go full blown with the 12-minute version
-    if (!(blob.v >= 12) && env.BOT_TEST !== '1') { // no more long shots; the go-live proof restarts so it measures only the new rule
-      CFG.MIN_PRICE = Math.max(CFG.MIN_PRICE, 0.40);
-      const r = S.paper.r || []; S.paper.old = { n: r.length, sum: Math.round(r.reduce((a, x) => a + x, 0) * 100) / 100, w: r.filter(x => x > 0).length };
-      S.paper.r = []; S.paper.tot = null; S.paper.since = Date.now();
-      S.paper.pos = (S.paper.pos || []).filter(o => o.px >= CFG.MIN_PRICE); for (const [k, b] of Object.entries(S.paper.bids || {})) if (b.q < CFG.MIN_PRICE) delete S.paper.bids[k];
-      setTimeout(() => { saveSettings(); say(`🎯 NEW RULE: no more long shots — the bot only buys contracts priced 40¢–85¢.\n📊 Why: in ${S.paper.old.n} paper trades, buys under 40¢ went 2 wins / 14 losses (−20¢ each), while 40¢+ buys made money.\n📄 Paper proof restarts from 0 to test the new rule honestly (old record: ${S.paper.old.n} trades ${S.paper.old.sum >= 0 ? '+' : '−'}$${Math.abs(S.paper.old.sum).toFixed(2)}). Still goes live after 50+ trades averaging +2¢.`); }, 3500);
-    }
     if (!(blob.v >= 9)) { for (const x of Object.values(HOURLY_ALT)) if (!CFG.SERIES.includes(x) && CFG.SERIES.some(y => coinOf(y) === coinOf(x))) CFG.SERIES.push(x); setTimeout(saveSettings, 2000); } // NEAR/ZEC hourly live under KX..H
     if (!(blob.v >= 8)) { for (const x of ALL_SERIES) if (!CFG.SERIES.includes(x)) CFG.SERIES.push(x); CFG.FAST_STREAK = Math.max(CFG.FAST_STREAK || 0, 8); CFG.DAILY = 1; CFG.MAX_OPEN_PCT = 0.6; CFG.LEARN = 1; setTimeout(saveSettings, 2000); } // all coins + daily + self-learning
     if (!(blob.v >= 7)) { CFG.ALWAYS_IN = 1; CFG.ALWAYS_EDGE = 0; CFG.ALWAYS_PCT = 0.10; setTimeout(saveSettings, 2000); }
@@ -242,50 +229,10 @@ async function loadSettings() {
     if (blob.SETL > 0) S.setlTs = blob.SETL;
     if (blob.LRN && typeof blob.LRN === 'object') S.learn = blob.LRN;
     if (blob.OT && typeof blob.OT === 'object') OT.load(blob.OT);
-    if (!(blob.v >= 19) && blob.OT && OT.state.p.length) { log('OTHER cleared', OT.state.p.length, 'open practice bets from the first weather model (recalibrated 11/26 9:25 PM CT)'); OT.state.p = []; } // they don't measure the rules as they are now
     if (blob.LANES && typeof blob.LANES === 'object') S.lanes = blob.LANES;
     if (blob.CALFIT && typeof blob.CALFIT === "object") S.cal = blob.CALFIT;
     if (blob.LED && typeof blob.LED.spent === 'number') S.led = { ...newLed(blob.LED.day), ...blob.LED };
     if (blob.MANA && typeof blob.MANA.n === 'number') S.manAll = blob.MANA;
-    if (!(blob.v >= 17) && env.BOT_TEST !== '1' && S.led && String(S.led.day) === '1795586400' && S.led.w >= 4) { S.led.w -= 4; S.led.pnl = Math.round((S.led.pnl - 1.09) * 100) / 100; log('LED FIX', 'removed the 12:45 PM CT results counted twice on 11/25 (4W, +$1.09)'); setTimeout(saveSettings, 3000); } // v17: one-time correction of today's tally
-    if (!(blob.v >= 47) && env.BOT_TEST !== '1' && blob.v >= 42 && S.manAll && S.manAll.fx && S.manAll.w >= 1 && S.manAll.pnl > 20) { S.manAll.w -= 1; S.manAll.pnl = Math.round((S.manAll.pnl - 25.71) * 100) / 100; setTimeout(() => { saveSettings(); say(`🔧 REPORT FIX — yesterday's numbers (12/21)\n❗ At 10:36 PM the bot re-sent an old one-time correction ("your BTC 15-min bet (9:15 PM CT) WON $21.78") from 12/4. It was not a new win: it added a fake +$25.71 to the day and to your own-bets tally. No money moved; your Kalshi balance was always right.\n✅ True 12/21 account day: about −$7.42 (bot −$2.38 + your two combo bets −$5.04). The midnight daily report's P&L was too high by $25.71. Your own-bets all-time tally is corrected.\n🛡 That old correction is removed so it can't come back.`); }, 9000); } // v47: undo the 12/21 10:36 PM re-fire
-    if (!(blob.v >= 46) && env.BOT_TEST !== '1' && blob.v >= 42) { CFG.LATE_MAXN = 1; setTimeout(() => { saveSettings(); say(`📏 EVERY BET NOW 1 CONTRACT — your call 12/19 6:40 PM MT ("Do the 1 contract thing")\n📊 Why: at 95–99¢ a win pays ~2¢ a contract and a loss costs ~97¢, so one reversal erased 40–70 wins (ETH 10:45 PM, DOGE 12:15 AM, ETH 5:30 PM — about −$2.90 each at 3 contracts).\n✅ Now: Kalshi and Polymarket real bets are 1 contract each — a reversal costs about −$0.97 instead of −$2.90. Same 95–99¢ band, same coins, same timing.\n👥 Jeremy and Viri follow the same cap (1 contract).\n⚖️ Wins shrink by the same amount, so this cuts the bleeding, it doesn't make the rule profitable. /set maxbet 3 puts it back.`); }, 8000); } // v46: Brad 12/19 6:40 PM MT
-    if (!(blob.v >= 45) && env.BOT_TEST !== '1' && blob.v >= 42) { CFG.LATE_MIN = 0.95; setTimeout(() => { saveSettings(); say(`📈 PRICE FLOOR 90¢ → 95¢ — COO decision 12/14 (you: "Always do what's best, you make decisions")\n📊 Why — every real account, 90–94¢ loses and 95¢+ wins:\n• Your Polymarket: 95¢+ 196 bets +$7.44 · 90–94¢ 64 bets −$1.28\n• Viri Kalshi: 95¢+ +$0.69 · 90–94¢ −$7.72 (182 bets)\n• Jeremy Kalshi: 95¢+ +$1.24 · 90–94¢ −$4.86 (154 bets)\n• Viri Polymarket: 95¢+ +$4.78 · 90–94¢ −$3.37\n✅ Now: real buys only at 95–99¢ (Kalshi + Polymarket, you and both users), up to 5 contracts. Fewer bets, but the ones that lose money are gone.`); }, 8000); } // v45: COO 12/14 9:30 AM CT
-    if (!(blob.v >= 44) && env.BOT_TEST !== '1' && blob.v >= 42) { CFG.LATE_MAXN = 5; setTimeout(() => { saveSettings(); say(`📏 MAX SIZE 2 → 5 CONTRACTS — your call 12/13 8:53 PM ("5 contracts max now..vs the 2")\n✅ Real 95¢+ buys can now be up to 5 contracts (Kalshi 12½-min and Polymarket). Under 95¢ stays 1. Kalshi also sizes 1 contract per ${money(CFG.LATE_PER)} of the account, so Kalshi reaches 5 once cash + open bets is ${money(5 * CFG.LATE_PER)} or more (4 below that).\n⚖️ Trade-off: each win and each loss is bigger — one loss at 95¢ × 5 ≈ −$4.75 (was ≈ −$1.90). Still in place: open bets ≤ 60% of the money, 50% day stop, 90–99¢ band.\n👥 Jeremy and Viri keep their own size (2).`); }, 7000); } // v44: Brad 12/13 8:53 PM CT
-    if (!(blob.v >= 43) && env.BOT_TEST !== '1' && blob.v >= 42 && blob.PAPER !== 1) { // v43.20: undo the 7:36 PM CT defaults (see loadSettings) — the settings in force before it
-      Object.assign(CFG, { PAPER: 1, LATE_LIVE: 1, LATE_MIN: 0.9, LATE_MAX: 0.99, LATE_MAXN: 2, LATE_SIDE2: 0, LATE_AM: 0, LATE_XC: 0, LATE_AUTO: 0, LATE_STOP: 10000, DAY_LOSS_PCT: 0.5, LOCK_KEEP: 0, MIN_PRICE: 0.4, TRADE_PCT: 0.06, DAILY_MIN_EQUITY: 50, MAKER: 1, KELLY: 0.5 });
-      for (const x of ALL_SERIES) if (!CFG.SERIES.includes(x)) CFG.SERIES.push(x);
-      setTimeout(async () => { const L = lateState(); L.ch = 'm125'; L.gv = { k: 'm125', n0: L.live.n || 0, s0: L.live.sum || 0, c0: L.live.cost || 0, t: 0 };
-        for (const o of Object.values(S.rest || {})) await cancelBid(o, 'settings restored — model bids back to practice').catch(() => {});
-        saveSettings(); say(`🔧 SETTINGS RESTORED — COO fix 12/13 (your "why the losing streak?")\n❗ Cause: at 7:36 PM the restarted bot couldn't read its saved settings from Telegram (right after Telegram's outage) and started on factory defaults. That switched the practice-only model bids to REAL money (the 7:45 XRP/NEAR/SOL/ZEC bets: 1W·3L −$5.51), dropped the price floor to 60¢ and turned the 12½-min rule off.\n✅ Back to your settings: 12½-min rule ON, ${Math.round(CFG.LATE_MIN * 100)}–${Math.round(CFG.LATE_MAX * 100)}¢, max ${CFG.LATE_MAXN} contracts, 50% day stop; model bids PRACTICE only; their resting real bids cancelled.\n🛡 Can't happen again: settings are now also kept in Neon, and a bot that has run before never starts on defaults — it waits with no new bets until its real settings load.`); }, 6000); }
-    if (!(blob.v >= 42) && env.BOT_TEST !== '1' && blob.v >= 30) { setTimeout(async () => { saveSettings(); const c = PMU.hasKeys() ? await PMU.selfCheck() : null; say(`🟣 POLYMARKET REAL MONEY — your call 12/11 10:01 AM CT ("35$ is now in poly market… MAKE IT ALL WORK")\n✅ Built and running: same rule as real Kalshi money, on Polymarket US's 15-min crypto Up/Down markets (BTC, ETH, SOL, XRP — the ones Polymarket US lists). At 12½ min it buys the favorite at ${Math.round(CFG.LATE_MIN * 100)}–${Math.round(CFG.LATE_MAX * 100)}¢, 2 contracts at 95¢+, else 1; immediate-or-cancel at the best price; open bets ≤ 60% of the money; own 50% day stop. Every buy and result comes here.\n` + (PMU.hasKeys() ? (c ? `💰 Connected — Polymarket cash ${money(c.cur)}. First real buys at the next 12½-minute mark.` : `⚠️ Keys are set but the balance check failed — I'm on it.`) : `🔑 ONE STEP FOR YOU (keys never go through chat): polymarket.us/developer → create a key → in Render, kalshi-crypto-bot → Environment, add POLY_US_KEY_ID (the Key ID) and POLY_US_SECRET (the Secret Key) → Save. The bot restarts and starts trading by itself.`) + `\n📘 Paper on the international Polymarket keeps running alongside for comparison. /poly shows both.`); }, 14000); } // v42
-    if (!(blob.v >= 41) && env.BOT_TEST !== '1' && blob.v >= 30) { setTimeout(() => { saveSettings(); say(`📘 POLYMARKET IS ON — PAPER (your call 12/11 9:05 AM CT)\n✅ Same rule as real Kalshi money: at 12½ minutes into every 15-min window, buy the favorite in each Polymarket crypto Up/Down market (BTC, ETH, SOL, XRP, DOGE, HYPE, BNB) when it's ${Math.round(CFG.LATE_MIN * 100)}–${Math.round(CFG.LATE_MAX * 100)}¢; 2 shares at 95¢+, else 1. It shares your settings, so /set latemin changes both.\n📏 Paper is graded honestly: it pays the real best ask, only takes shares actually for sale there, pays Polymarket's taker fee, and settles from Polymarket's own result.\n💵 No money moves — real Polymarket trades need a funded account and its API keys first.\n/poly shows the record any time; it's also in the 3-hour update.`); }, 13000); } // v41
-    if (!(blob.v >= 40) && env.BOT_TEST !== '1' && blob.v >= 30) { CFG.LATE_MIN = 0.55; CFG.LATE_MAX = 0.99; CFG.LATE_SIDE2 = 0; CFG.LATE_AM = 0; CFG.LATE_MAXN = 2; CFG.LATE_XC = 0; setTimeout(() => { const L = lateState(); L.ch = 'm125'; L.gv = { k: 'm125', n0: L.live.n || 0, s0: L.live.sum || 0, c0: L.live.cost || 0, t: 0 }; saveSettings(); say(`🪙 ALL 15-MIN MARKETS, 24/7 — owner's call 12/6 9:34 PM ("It should be getting all 12 markets… 24 hours 7 days a week non stop")\n✅ Real money buys the leader in every open 15-min market (all 12 coins), every 15 minutes, at 12½ minutes in — up to ~864 bets a day with today's 9 open coins (1,152 when ADA/BCH/TON open).\n⚖️ Sized by the record: favorites at 95–99¢ get 2 contracts (the only price range with a real-money profit); 55–94¢ favorites get 1 contract so the bot is in every market without doubling the riskier ones.\n⏭ Only skips: a true coin flip (under 55¢), nothing left to win (over 99¢), or no market open.\n🛡 50% daily stop and hack/news pauses kept.`); }, 12000); } // v40
-    if (!(blob.v >= 39) && env.BOT_TEST !== '1' && blob.v >= 30) { CFG.LATE_MIN = 0.95; CFG.LATE_MAX = 0.97; CFG.LATE_SIDE2 = 0; CFG.LATE_AM = 0; CFG.LATE_MAXN = 2; CFG.LATE_XC = 0; setTimeout(() => { const L = lateState(); L.ch = 'm12'; L.gv = { k: 'm12', n0: L.live.n || 0, s0: L.live.sum || 0, c0: L.live.cost || 0, t: 0 }; saveSettings(); say(`🎯 COO CALL 12/6 7:55 PM (your "Do what's best… YOU MAKE DECISIONS… you know the goal")\n🔎 Every open 15-min market, every coin (all 12), every window is checked — nothing is skipped for being on the same side, for the time of day, or for its coin.\n✅ Real money goes in wherever the favorite is 95–97¢ at the 12th minute, 2 contracts each. That's the only price range that has made real money since day one (+$10.06 over 466 bets); everything cheaper lost −$48.93 over 1,326 bets.\n⏭ A market whose favorite is under 95¢ is a bet the record says loses — sitting that one out IS the profit decision.\n🛡 50% daily stop and hack/news pauses kept. Bigger bets come automatically once the record beats luck.`); }, 12000); } // v39
-    if (!(blob.v >= 38) && env.BOT_TEST !== '1' && blob.v >= 30) { CFG.LATE_MIN = 0.55; CFG.LATE_MAX = 0.99; CFG.LATE_SIDE2 = 0; CFG.LATE_AM = 0; CFG.LATE_MAXN = 1; CFG.LATE_XC = 0; setTimeout(() => { const L = lateState(); L.ch = 'm125'; L.gv = { k: 'm125', n0: L.live.n || 0, s0: L.live.sum || 0, c0: L.live.cost || 0, t: 0 }; saveSettings(); say(`🪙 EVERY 15-MIN MARKET, EVERY WINDOW — owner's call 12/6 7:12 PM ("It should not be sitting out of a 15 minute market… at least one contract per 15 minute market of all of the available ones")\n✅ Real money now buys 1 contract of the leader in every open 15-min coin market, every 15 minutes: all 12 coins Kalshi runs (ADA, BCH, TON join when Kalshi opens them).\n⏱ Timing: 12½ minutes in — the best full-coverage rule on record (4,159 practice trades, the least-losing way to be in every market).\n🎯 Any clear leader 55–99¢ (was 95–97¢) · no 2-per-side limit · no weekday-morning skip · 1 contract each so every coin fits in the 60% open-money limit.\n🛡 Kept: 50% daily stop, hack/news and price-feed pauses. Bigger bets come automatically once a rule beats luck.\n📊 Honest: this is more bets of a style whose full record is about break-even before fees — expect bigger swings both ways.`); }, 12000); } // v38
-    if (!(blob.v >= 37) && env.BOT_TEST !== '1' && blob.v >= 30) { for (const c of M15_ONLY) if (!CFG.SERIES.includes(`KX${c}15M`)) CFG.SERIES.push(`KX${c}15M`); setTimeout(() => { saveSettings(); say(`🪙 3 MORE 15-MIN MARKETS — your call 12/6 6:34 PM ("how many 15 markets are available… why not all of them?")\n📋 Kalshi runs 14 crypto 15-min series. The bot was in 9 (BTC, ETH, SOL, XRP, DOGE, BNB, HYPE, NEAR, ZEC). Now also ADA (Cardano), BCH (Bitcoin Cash) and TON — same rules, same 95¢ floor, same 2-contract cap, practice and real.\n⏭ Not added: "Crypto Comparison" and "Coin Race" — they're races between coins, not one coin up/down, so the current rules don't fit them.`); }, 12000); } // v37
-    if (!(blob.v >= 36) && env.BOT_TEST !== '1' && blob.v >= 30) { CFG.LATE_MIN = Math.max(CFG.LATE_MIN, 0.95); setTimeout(() => { saveSettings(); say(`🎯 REAL-MONEY PRICE FLOOR → 95¢ — COO call 12/6 8:40 AM (your "Go now!! It's been losing")\n📊 Every real 15-min bet since the start (Kalshi): 95¢ and up +$10.06 over 466 bets — the only price range that has made money. 90–94¢ has slipped to −$2.78 over 541 (it was about even last night).\n✅ Real buys now only take leaders at 95–97¢: fewer bets, and only the strongest favorites. Practice still tracks everything. /set latemin 0.9 undoes it.\n⚠️ Honest: this narrows risk, it doesn't prove profit — no rule has beaten luck yet.`); }, 11000); } // v36
-    if (!(blob.v >= 35) && env.BOT_TEST !== '1' && blob.v >= 30) setTimeout(() => say(`🔗 CRYPTO COMBOS — now in PRACTICE (your call 12/5 10:06 PM: "It should be able to do crypto COMBOS")\n🎯 Every 15-min window, the bot's top real-money picks are also scored as a 2-leg and a 3-leg combo (pays only if every leg wins).\n💲 Priced like Kalshi would: the legs' prices multiplied + ~3¢ maker margin. Two 95¢ legs ≈ 93¢ combo; three ≈ 89¢.\n⚠️ A combo multiplies the edge — good or bad — and the legs often flip together. Our single picks haven't beaten luck yet, so combos stay practice until 300+ combos score above 0. Once they do, the real-money buying step (Kalshi's quote system) gets built and switched on.\n📊 /paper shows the 🔗 combo record.`), 13000); // v35
-    if (!(blob.v >= 34) && env.BOT_TEST !== '1' && blob.v >= 30) { CFG.LATE_MIN = Math.max(CFG.LATE_MIN, 0.9); setTimeout(() => { saveSettings(); say(`🎯 REAL-MONEY PRICE FLOOR → 90¢ — COO call 12/5 9:20 PM (your "make corrective fixes")\n📊 Every real 15-min bet since the start (from Kalshi): 80–89¢ lost $10.51 over 408 bets (84% won — not enough at those prices). 90–94¢ about even (−$0.48 over 529). 95¢ and up made +$13.18 over 455.\n✅ Real buys now skip leaders under 90¢. Practice still tracks them. /allstats shows the full record any time. /set latemin 0.8 undoes it.`); }, 11000); } // v34
-    if (!(blob.v >= 33) && env.BOT_TEST !== '1' && blob.v >= 30) { CFG.LATE_MAXN = 2; setTimeout(() => { saveSettings(); say(`🛡 BET SIZE CAPPED AT 2 CONTRACTS — COO call 12/5 5:00 PM (your "Do what's BEST")\n📏 Bigger bets don't raise the odds — they only make each win and each flip bigger. Today one 5-contract DOGE flip cost −$4.29; at 2 contracts it would have been about −$1.72.\n🧠 No rule has beaten luck yet, so real 15-min bets stay at most 2 contracts. The moment the rule in use proves itself (300+ trades, luck-adjusted score above 0), size grows with the wallet again — automatically.\n⚙️ /set maxbet 0 removes the cap.`); }, 9000); } // v33
-    if (!(blob.v >= 31) && env.BOT_TEST !== '1' && blob.v >= 30) { CFG.LATE_XC = 0; setTimeout(() => { saveSettings(); say(`🪙 ALL COINS BACK IN REAL MONEY — your call 12/4 5:48 PM ("It should be in all markets of the crypto… if it's good it's good")\n✅ NEAR is back: real 15-min buys now cover all 9 coins.\n🧠 Hourly, daily and model bids switch to real money on their own the moment their tests prove them — the bot decides, nothing waits on me.`); }, 9000); } // v31
-    if (!(blob.v >= 30) && env.BOT_TEST !== '1' && blob.v >= 29) { CFG.LATE_LIVE = 1; setTimeout(() => { saveSettings(); say(`💵 REAL MONEY BACK ON — your call 12/4 1:49 PM ("Keep live going and keep it gaining for profit")\n🧠 Same rules as before: 12th-min · calm market, 80–97¢, max 2 per side, NEAR sits out, day stop at 50%, size grows/shrinks with the wallet.\n🔎 I keep testing every rule and switch real money to one only when it proves it beats luck.`); }, 9000); } // v30
-    if (!(blob.v >= 29) && env.BOT_TEST !== '1') { CFG.LATE_LIVE = 0; setTimeout(() => { saveSettings(); say(`🛑 REAL MONEY PAUSED — COO call 12/4 1:30 PM (your "make fixes NOW")\n📉 Why the wallet keeps shrinking: buying the leader at 80–97¢ wins about as often as the price says, so fees and the odd last-minute flip eat everything. Real 15-min record: 1,522 trades, −$16.54.\n🧪 Proof it's the strategy, not a bug: all 30 rules tested since 11/28 under real-money conditions lost money — best −0.25¢, calm −1.7¢ per contract over 800+ trades each. No version of this idea has an edge right now.\n✅ Practice keeps running every rule, weather and sports for free. Real money comes back only when a rule proves itself (luck-adjusted score above 0).\n⚙️ /set latelive 1 turns real money back on anytime — your call.`); }, 9000); } // v29: no rule has an edge (12/4: 30 of 30 real-money-condition records negative, 400–870 trades)
-    if (!(blob.v >= 28) && env.BOT_TEST !== '1') { CFG.LATE_XC = (CFG.LATE_XC | 0) | 128; setTimeout(() => { saveSettings(); say(`🪙 NEAR SITS OUT REAL MONEY (COO call 11/30 11:55 AM)\n📊 Kalshi's own record of real 15-min NEAR buys, last 7 days to 11/29: 113 trades, −$15.24 (−7.7¢ per contract) — the worst of the 9 coins by far, nearly 3 luck margins below even. Today 3 more NEAR losses (−$10.17).\n✅ Real buys skip NEAR from now on; practice keeps testing it, and I review it every week. The other 8 coins are unchanged.\n⚙️ /set skipcoins 0 brings NEAR back.`); }, 9000); } // v28
-    if (!(blob.v >= 27) && env.BOT_TEST !== '1') { const P = paperRec(), sc = swScore(P), off = CFG.PAPER !== 1 && sc <= 0; if (off) CFG.PAPER = 1; // v27 (Brad 11/28 8:50 PM: "Do what's needed")
-      setTimeout(() => { saveSettings(); say(`🧾 PRACTICE NOW JUDGED LIKE REAL MONEY (your call 11/28 8:50 PM: "do what's needed")\n📏 Every rule real money could follow now also keeps a second record that counts only what real money would really have bought: ${Math.round(CFG.LATE_MIN * 100)}–${Math.round(CFG.LATE_MAX * 100)}¢ leaders, no weekday mornings, max 2 per side per window, and a ${Math.round(CFG.SLIP * 100)}¢ fill charge per contract (today's real buys: retries cost ~1.7¢, misses and cheaper rechecks mostly cancel out).\n🗓️ The Sunday review now picks rules only on these records (300+ trades). The old practice totals keep counting as before.\n🎯 Model bids: ${off ? `back to PRACTICE — ${P.n} trades at ${(P.n ? P.sum / P.n * 100 : 0).toFixed(1)}¢/contract isn't clear of luck yet` : 'stay as they are'}. Real money again only when the record minus two luck margins (2×30¢/√trades) stays above 0 — at +2¢/contract that takes about 900 trades. Open model bids are cancelled; anything already bought settles as normal.\n💵 Real 15-min money is unchanged: "${lateName(lateChamp())}", max 2 per side, day stop 50%.`); }, 13000); }
-    if (!(blob.v >= 26) && env.BOT_TEST !== '1') { CFG.LATE_AUTO = 0; CFG.LATE_SIDE2 = 1; setTimeout(() => { lateState().ch = 'calm'; saveSettings(); say(`🔐 REAL MONEY LOCKED ON ONE RULE (your call 11/28 9:29 AM: "do what you think and know best")\n🧠 Real 15-min money now stays on "12th-min · calm market" — the best long-run record (+$${lateRecOf('calm').sum.toFixed(2)} over ${lateRecOf('calm').n} practice trades). No more switching every hour after a lucky streak (11 switches since midnight).\n🛡️ Never more than 2 real bets on the same side in one window (the 2 priced highest) — 7:00 AM put 3 on "up" and lost all 3 (−$8.27).\n🧪 Practice keeps testing every rule; I'll review weekly. /set lateauto 1 brings back switching, /set side2 0 removes the 2-per-side limit.\n🛑 Kept: day stop at 50%, 80–97¢ prices, 1 contract per $10–15.`); }, 12000); } // v26
-    if (!(blob.v >= 25) && env.BOT_TEST !== '1') { CFG.DAY_LOSS_PCT = 0.5; setTimeout(() => { saveSettings(); say(`🛑➡️ DAY LOSS STOP now 50% (your call 11/28 8:26 AM: "it shall continue")\n✅ Real 15-min buys are back on today — they stop until midnight only if the day's real result falls to −${money(lateDayLoss())} (half of the day's starting money).\n${liveLine()}`); }, 9000); } // v25
-    if (!(blob.v >= 24) && env.BOT_TEST !== '1') { CFG.LOCK_KEEP = 0; setTimeout(() => { saveSettings(); say(`🔥 PROFIT LOCK OFF (your call 11/27 8:48 PM: "CONSTANT FIRE OFF WHEN READY")\n✅ Real 15-min buys fire every window a rule says is ready — no more stopping after a good day gives some back.\n🛑 Kept: the day-loss stop (−15% of the day's starting money, at least $2) so one bad night can't drain the wallet. /set daystop 0 turns that off too.\n📈 Bets still grow with the wallet: 1 contract per $10 while the rule is proven. /set lockkeep 0.5 brings the lock back.`); }, 9000); } // v24
-    if (!(blob.v >= 23) && env.BOT_TEST !== '1' && S.led && String(S.led.day) === '1795759200' && S.led.l >= 1) { S.led.pnl = Math.round((S.led.pnl + 10.45) * 100) / 100; S.led.l -= 1; S.led.worst = Math.max(S.led.worst, -1.85); log('LED FIX', 'removed the false NEAR 9:30 AM CT −$10.45 (v22 missed it: the day had recovered past −$10)'); setTimeout(saveSettings, 3000); }
-    if (!(blob.v >= 23) && env.BOT_TEST !== '1') { CFG.LATE_MIN = Math.max(CFG.LATE_MIN, 0.8); setTimeout(() => { saveSettings(); say(`🎯 REAL-MONEY PRICE FLOOR → 80¢ (your call 11/27: "make fixes to gain profit")\n📊 Last 7 days of real 15-min results from Kalshi (sold-early/manual records left out): leaders bought at 60–79¢ lost $26.25 over 344 trades (70–79¢ alone −8¢ per contract); 80¢ and up were about even (−$2.74 over 488).\n✅ Real buys now skip leaders under 80¢ — practice still tracks them, and /realstats shows the record any time. /set latemin 0.6 undoes it.`); }, 9000); } // v23
-    if (!(blob.v >= 22) && env.BOT_TEST !== '1') setTimeout(() => { saveSettings(); say(`🔒 NEW DAY LIMITS for real money (your call 11/27: "set limits if needed to ensure profit gain but don't limit it on winning")\n🛑 Real 15-min buys stop until midnight if the day's real result falls to −15% of the day's starting money (at least −$2).\n🔒 Once the day is up $1.50+, they stop until midnight if it gives back half of its best. No cap on wins.\n🧾 Fixed: "LOSS −$10.45 · NEAR 9:30 AM" was not a real loss — contracts in that market were sold before the close (the account's money went up). Such records are now left out of the tally.\n/set daystop 0 or /set lockkeep 0 turns a limit off.`); }, 6000); // Brad 11/27 9:31–9:40 AM
-    if (!(blob.v >= 22) && env.BOT_TEST !== '1' && S.led && String(S.led.day) === '1795759200' && S.led.pnl < -10 && S.led.l >= 1) { S.led.pnl = Math.round((S.led.pnl + 10.45) * 100) / 100; S.led.l -= 1; S.led.worst = Math.max(S.led.worst, -1.85); log('LED FIX', 'removed the false NEAR 9:30 AM CT −$10.45 (contracts sold before the close)'); setTimeout(saveSettings, 3000); } // v22
-    if (!(blob.v >= 21) && env.BOT_TEST !== '1' && blob.v >= 20) { CFG.PAPER = 1; setTimeout(() => { saveSettings(); say(`📄 MODEL BIDS BACK TO PRACTICE (your call, 11/27 9:10 AM)\n💵 Real money stays on the 12th-minute strategy only.\n🎯 The model goes real again only after 150+ practice trades averaging +2¢ or better (and its last 50 too) — a 50-trade streak was mostly luck.\n🧾 Its open real bids are cancelled; anything already bought settles as normal.`); }, 4500); }
-    if (!(blob.v >= 20) && env.BOT_TEST !== '1' && S.led && String(S.led.day) === '1795759200') { const o = { n: 49, nAuto: 49, w: 49, l: 6, pnl: 2.17, fees: 0.56, best: 0.69, worst: -1.85 }; // v20: the 4:27 AM CT false day roll (11/27) wiped midnight–4:27 AM; put it back
-      for (const k of ['n', 'nAuto', 'w', 'l']) S.led[k] = (S.led[k] || 0) + o[k]; S.led.pnl = Math.round((S.led.pnl + o.pnl) * 100) / 100; S.led.fees += o.fees; S.led.best = Math.max(S.led.best, o.best); S.led.worst = Math.min(S.led.worst, o.worst);
-      log('LED FIX', 'added back midnight–4:27 AM CT 11/27 (49 trades, 49W·6L, +$2.17) lost to a false day roll'); setTimeout(saveSettings, 3000); }
-    if (!(blob.v >= 18) && env.BOT_TEST !== '1') setTimeout(() => { saveSettings(); say(`🧠 NEW REAL-MONEY RULES (your call 11/26: "do what's best for profit")\n📊 Your last 283 real trades won about as often as the price said (−1.0¢ per contract after fees). The losses came from two places:\n🌅 US mornings, 6–10 AM CT (data releases + the stock open flip late leaders): −10.8¢ per contract → real money now sits these out on US weekdays\n🪙 Leaders under 60¢ (a coin flip plus the biggest fee): −4.7¢ → skipped\n📏 No more 2×/3× bets: 1 contract per coin, growing with the account\n🧪 Paper tests still take every trade, so the bot keeps learning and switches rules on its own when one proves itself.\n⚙️ Change with /set latemin 0.6 · /set lateam 0`); }, 4000);
     if (S.led.fastOff) { S.led.fastOff = false; S.led.safe = true; setTimeout(() => { saveSettings(); say('🛡 Loss stop switched to SAFE MODE: trading again now — 1 contract at a time, only 5¢+ edges, no always-in. Back to normal size at midnight CT.'); }, 3000); }
     S.manualLock = !!blob.manualLock; S.paused = !!blob.paused; pinnedId = pm.message_id;
     log('settings loaded', JSON.stringify(blob));
@@ -355,8 +302,6 @@ async function kalshiOnce(method, path, body) {
 // ~70 s and the 12½-minute Kalshi entry for that window never ran). After a timeout, Telegram calls fail fast for a short while instead of
 // each waiting 15 s; reports are queued in order and sent once Telegram answers again. Trading never waits on Telegram for long.
 let tgDownUntil = 0; const tgQueue = []; const TG_PAUSE = env.BOT_TEST === '1' ? 1500 : 30e3;
-// v43.20: Polymarket 5-min (Brad 12/13 7:24 PM CT "Run paper mode for poly market 5min markets … until you find a proven and then apply it"):
-// pm5.js paper-tests 6 rules (90/60/30 s left × 90–99¢ / 95–99¢); polyus.js (win 300) buys for real only while one is proven.
 // v43.19: live 12/13 7:12 PM — Telegram timed out again while the held messages were being sent; the one being sent was dropped. Now a message is only
 // let go once Telegram answered it (or after 5 tries), and the log says how many held messages went out.
 setInterval(async () => { let out = 0; while (tgQueue.length && Date.now() >= tgDownUntil) { const p = tgQueue[0]; const r = await tg('sendMessage', { ...p, _tries: undefined }, 0, true);
@@ -427,10 +372,7 @@ async function dbLoad() { // after the pinned settings: fill back the history th
     if (x && Array.isArray(x.otp) && !OT.state.p.length) { OT.load({ p: x.otp }); got.push(`${OT.state.p.length} open weather/sports practice bets`); }
     if (x && Array.isArray(x.schist) && !(S.sc.hist || []).length) { S.sc.hist = x.schist; got.push('calibration history'); }
     if (x && x.polyus && typeof x.polyus === 'object' && !PMU.state.all.n && !PMU.state.p.length) { PMU.load(x.polyus); got.push(`Polymarket real record (${PMU.state.all.n} bets, ${PMU.state.p.length} open)`); }
-    if (x && x.poly5 && typeof x.poly5 === 'object' && !Object.values(PM5.state.r).some(r => r.n) && !PM5.state.p.length) { PM5.load(x.poly5); got.push('Polymarket 5-min paper test'); }
     if (x && x.fade && !Object.keys(FADE.state.r).length && !FADE.state.p.length) { FADE.load(x.fade); got.push('underdog test'); }
-    if (x && x.polyus5 && typeof x.polyus5 === 'object' && !PMU5.state.all.n && !PMU5.state.p.length) PMU5.load(x.polyus5);
-    if (x && x.poly && typeof x.poly === 'object' && !PM.state.all.n && !PM.state.p.length) { PM.load(x.poly); got.push(`Polymarket paper record (${PM.state.all.n} trades)`); }
     if (x && x.lrn && typeof x.lrn === 'object' && !(S.learn && Object.keys(S.learn).length)) { S.learn = x.lrn; got.push('research results'); }
     log('DB loaded', x ? `saved ${Math.round((Date.now() - (x.at || 0)) / 60e3)} min ago` : 'empty', got.join(', ') || '(nothing to fill)');
   } catch (e) { log('DB load failed', e.message, '— history stays in the pinned message; retrying in 5 min'); setTimeout(() => dbLoad().catch(() => {}), env.BOT_TEST === '1' ? 1000 : 5 * 60e3); }
@@ -446,10 +388,10 @@ async function leaseCheck() { // a newer copy wrote its start time into the pinn
   else saveSettings().catch(() => {}); // an older copy overwrote the owner mark: take it back
 }
 async function pmHandOver() { // v42.9: on hand-over, pass the Polymarket records straight to the new copy (Neon 'extras' is written only every 30 min, so a restart lost recent bets and re-sent old results — live 12/11 1:17 PM)
-  if (!DB.on) return; try { await dbPut('pmhand', { at: Date.now(), from: BOOT.id, polyus: PMU.blob(), poly: PM.blob(), poly5: PM5.blob(), polyus5: PMU5.blob(), fade: FADE.blob(), users: USERS.S.ready ? USERS.handBlob() : null }); log('PM HANDOVER saved', `real ${PMU.state.all.n} bets / ${PMU.state.p.length} open, paper ${PM.state.all.n}`); } catch (e) { log('PM HANDOVER save failed', e.message); } }
+  if (!DB.on) return; try { await dbPut('pmhand', { at: Date.now(), from: BOOT.id, polyus: PMU.blob(), fade: FADE.blob(), users: USERS.S.ready ? USERS.handBlob() : null }); log('PM HANDOVER saved', `real ${PMU.state.all.n} bets / ${PMU.state.p.length} open`); } catch (e) { log('PM HANDOVER save failed', e.message); } }
 async function pmTakeOver() { // the new copy: take the old copy's hand-over if it was written after this copy started
   if (!DB.on) return false; try { const h = await dbGet('pmhand'); if (!h || !(Number(h.at) > BOOT.at) || h.from === BOOT.id) return false;
-    if (h.polyus) PMU.load(h.polyus); if (h.poly) PM.load(h.poly); if (h.poly5) PM5.load(h.poly5); if (h.polyus5) PMU5.load(h.polyus5); if (h.fade) FADE.load(h.fade); if (h.users) await USERS.load(h.users); log('PM HANDOVER loaded', `real ${PMU.state.all.n} bets / ${PMU.state.p.length} open, paper ${PM.state.all.n}`); return true; } catch (e) { log('PM HANDOVER load failed', e.message); return false; } }
+    if (h.polyus) PMU.load(h.polyus); if (h.fade) FADE.load(h.fade); if (h.users) await USERS.load(h.users); log('PM HANDOVER loaded', `real ${PMU.state.all.n} bets / ${PMU.state.p.length} open`); return true; } catch (e) { log('PM HANDOVER load failed', e.message); return false; } }
 process.on('SIGTERM', () => { S.standby = true; log('SIGTERM', BOOT.id, '— standing down'); setTimeout(() => process.exit(0), 1500); }); // Render's shutdown signal (60 s after the new copy is live)
 const cnt = (o, k = 'count') => { const a = num(o[k + '_fp']); return a === a ? a : (num(o[k]) || 0); };
 const feeTotal = (c, p) => Math.ceil(0.07 * c * p * (1 - p) * 100 - 1e-9) / 100;
@@ -1031,7 +973,7 @@ async function manageBids(latest, fast) {
 const paperTot = () => { const r = S.paper.r || []; if (!S.paper.tot) S.paper.tot = { n: r.length, sum: Math.round(r.reduce((a, x) => a + x, 0) * 100) / 100, w: r.filter(x => x > 0).length }; return S.paper.tot; }; // all paper trades since the last reset (the saved list keeps only the latest ~50)
 const paperRec = () => { const t = paperTot(); return { n: t.n, sum: t.sum, w: t.w, avg: t.n ? t.sum / t.n : 0 }; };
 const paperRecent = (k = 50) => { const r = (S.paper.r || []).slice(-k); return r.length ? r.reduce((a, x) => a + x, 0) / r.length : 0; };
-const paperText = () => paperTextMain() + (CFG.LATE === 1 || LATE_VARIANTS.some(x => lateRec(x.k).n) ? `\n${lateLines()}\n${swLines()}\n${FADE.lines()}\n${rcLines()}` : '') + `\n${OT.lines()}\n${PM.lines()}`;
+const paperText = () => paperTextMain() + (CFG.LATE === 1 || LATE_VARIANTS.some(x => lateRec(x.k).n) ? `\n${lateLines()}\n${swLines()}\n${FADE.lines()}\n${rcLines()}` : '') + `\n${OT.lines()}`;
 const paperTextMain = () => { const { n, sum, w, avg } = paperRec(), open = (S.paper.pos || []).length, bids = Object.keys(S.paper.bids || {}).length;
   return `📄 PAPER ${CFG.PAPER === 1 ? 'TRADING ON (no real money)' : 'record'}\n🧾 ${n} graded · ${w}W·${n - w}L · ${sum >= 0 ? '+' : '−'}${money(Math.abs(sum))} (${avg >= 0 ? '+' : ''}${(avg * 100).toFixed(1)}¢ per contract)${S.paper.old ? `\n🗂 Before the 40¢ rule: ${S.paper.old.n} trades ${S.paper.old.sum >= 0 ? '+' : '−'}${money(Math.abs(S.paper.old.sum))}` : ''}\n⏳ ${open} open · ${bids} bids waiting\n🎯 Goes live after ${CFG.PAPER_PROVE_N}+ trades averaging +${Math.round(CFG.PAPER_PROVE_EDGE * 100)}¢ or better and clear of luck (record minus 2×30¢/√trades above 0; now ${swScore(paperRec()) >= 0 ? '+' : '−'}${Math.abs(swScore(paperRec()) * 100).toFixed(1)}¢)${n && n < CFG.PAPER_PROVE_N ? ` — at least ${CFG.PAPER_PROVE_N - n} more trades` : ''}`; };
 function paperOpen(o) { S.paper.pos = (S.paper.pos || []).concat([o]).slice(-60); if (S.win[o.ev]) S.win[o.ev].traded = { side: o.side, px: o.px, n: 1, paper: true }; }
@@ -1040,8 +982,6 @@ function paperOpen(o) { S.paper.pos = (S.paper.pos || []).concat([o]).slice(-60)
 // Paper only, each variant has its own record: never touches real money, calibration, lane learning or the main go-live proof.
 const LATE_VARIANTS = [{ k: 'm12', name: '12th-minute', lo: 2.25, hi: 3.0 }, // 10th-minute variant removed 11/25: −$22 over 900+ paper trades, failed its test
   { k: 'm125', name: '12½-minute', lo: 2.0, hi: 2.5, mem: true }, // Brad 11/25: buy at 12:30 into the window (open positions kept in memory only: the pinned save has no room)
-  { k: 'm12b', name: '12th-min · bid 2¢ under', lo: 99, hi: -1, mem: true, bid: true }, // Brad 11/25 evening: instead of paying the ask, bid 2¢ lower and only count it if a seller comes down to us before 1 min left (real resting bid once it leads: lateBidLive)
-  { k: 'm12x', name: '12th-min · sell early if it flips', lo: 99, hi: -1, mem: true, exit: true }, // Brad 11/25 evening: same buys, but sell at the bid as soon as our side drops to 45¢ or less (it flipped) with 15+ s left (real reduce-only sale once it leads: lateExitCheck)
   { k: 'h12', name: 'hourly last-12-min', lo: 10, hi: 12, slow: true }, { k: 'd12', name: 'daily last-12-min', lo: 10, hi: 12, slow: true }]; // hourly/daily (Brad 11/24): strike nearest the price when the hour/day opened, buy the leader with 12 min left // minutes LEFT: enter once 10:00 / 12:00 of the 15 have passed
 // Brad 11/25 ("yes all of that"): the same 12th-minute trades, judged by four filters. Each filter keeps its own record from the m12 trades it would have taken (no extra positions to save):
 // bit 1 = the bot's own price model agrees the leader is at least as safe as its price, bit 2 = calm market (no big 5-min swing, not choppy — that coin and BTC), bit 4 = no fresh market-moving news
@@ -1068,7 +1008,7 @@ const lateState = () => { const L = (S.paper.late = S.paper.late || {}); L.v = L
   const LV = (L.live = L.live || {}); LV.pos = LV.pos || []; LV.n = LV.n || 0; LV.w = LV.w || 0; LV.sum = LV.sum || 0; LV.cost = LV.cost || 0; // real-money 12th-minute test
   return L; };
 // what goes in the pinned settings: totals + recent results + open positions (the "seen" map stays in memory — it made the save too big for Telegram)
-const lateBlob = (keep = 30, withSw = true) => { const L = lateState(); return { v: Object.fromEntries(LATE_VARIANTS.map(x => { const V = L.v[x.k]; return [x.k, { n: V.n, w: V.w, sum: V.sum, nw: V.nw, cs: V.cs.slice(-4), b: V.b, ...(V.verdict ? { verdict: V.verdict } : {}), ...(V.miss ? { miss: V.miss } : {}), ...(V.xn ? { xn: V.xn, xs: V.xs } : {}), r: x.mem ? [] : V.r.slice(-keep), pos: x.mem ? [] : V.pos.map(o => ({ t: o.t, ev: o.ev, side: o.side, px: o.px, c: o.c, ...(o.f !== undefined ? { f: o.f } : {}), ...(o.rk !== undefined ? { rk: o.rk } : {}), ...(o.am ? { am: 1 } : {}), ...(o.rc !== undefined ? { rc: o.rc } : {}) })) }]; })), f: L.f, ...(L.ch ? { ch: L.ch } : {}), ...(L.bn ? { bn: L.bn } : {}), ...(L.arb ? { arb: { day: L.arb.day, n: L.arb.n, best: L.arb.best } } : {}), ...(withSw && SWEEP.some(x => L.sw && L.sw[x.k] && (L.sw[x.k].n || L.sw[x.k][0])) ? { sw: swBlob() } : {}), ...(L.gv ? { gv: Array.isArray(L.gv) ? L.gv : [L.gv.k, L.gv.n0, L.gv.s0, Math.round(L.gv.c0 * 100) / 100, L.gv.t || 0] } : {}), ...(L.hl ? { hl: L.hl } : {}), ...(L.wk ? { wk: { s: L.wk.s } } : {}), ...(L.wkDay ? { wkDay: L.wkDay } : {}), live: L.live, dA: L.dA || {}, hA: L.hA || {} }; };
+const lateBlob = (keep = 30, withSw = true) => { const L = lateState(); return { v: Object.fromEntries(LATE_VARIANTS.map(x => { const V = L.v[x.k]; return [x.k, { n: V.n, w: V.w, sum: V.sum, nw: V.nw, cs: V.cs.slice(-4), b: V.b, ...(V.verdict ? { verdict: V.verdict } : {}), r: x.mem ? [] : V.r.slice(-keep), pos: x.mem ? [] : V.pos.map(o => ({ t: o.t, ev: o.ev, side: o.side, px: o.px, c: o.c, ...(o.f !== undefined ? { f: o.f } : {}), ...(o.rk !== undefined ? { rk: o.rk } : {}), ...(o.am ? { am: 1 } : {}), ...(o.rc !== undefined ? { rc: o.rc } : {}) })) }]; })), f: L.f, ...(L.ch ? { ch: L.ch } : {}), ...(L.bn ? { bn: L.bn } : {}), ...(L.arb ? { arb: { day: L.arb.day, n: L.arb.n, best: L.arb.best } } : {}), ...(withSw && SWEEP.some(x => L.sw && L.sw[x.k] && (L.sw[x.k].n || L.sw[x.k][0])) ? { sw: swBlob() } : {}), ...(L.gv ? { gv: Array.isArray(L.gv) ? L.gv : [L.gv.k, L.gv.n0, L.gv.s0, Math.round(L.gv.c0 * 100) / 100, L.gv.t || 0] } : {}), ...(L.hl ? { hl: L.hl } : {}), ...(L.wk ? { wk: { s: L.wk.s } } : {}), ...(L.wkDay ? { wkDay: L.wkDay } : {}), live: L.live, dA: L.dA || {}, hA: L.hA || {} }; };
 const lateRec = k => { const V = lateState().v[k], n = V.n, sum = V.sum, w = V.w; return { n, sum, w, avg: n ? sum / n : 0 }; };
 const LATE_WINDOWS = 50, LATE_PASS = 0.02; // verdict after 50 graded windows: passes at +2¢/contract or better
 const lateLine = x => { const { n, sum, w, avg } = lateRec(x.k), nw = lateState().v[x.k].nw; return `⏰ ${x.name} test: ${n} trades · ${w}W·${n - w}L · ${sum >= 0 ? '+' : '−'}${money(Math.abs(sum))} (${avg >= 0 ? '+' : ''}${(avg * 100).toFixed(1)}¢/contract) · ${Math.min(nw, LATE_WINDOWS)}/${LATE_WINDOWS} windows`; };
@@ -1158,7 +1098,7 @@ function weeklyReview() { // Sundays 6 PM CT: real money moves to another rule o
   return `📅 WEEKLY REVIEW\n💵 Real 15-min money this week: ${first ? 'first review — weekly total starts counting now' : `${weekPnl >= 0 ? '+' : '−'}${money(Math.abs(weekPnl))} (≈ ${money(Math.abs(weekPnl) / 7)}/day ${weekPnl >= 0 ? 'profit' : 'loss'})`} · goal $150/day\n📏 Since "${lateName(G.k)}" was chosen: ${r.n} trades · ${r.sum >= 0 ? '+' : '−'}${money(Math.abs(r.sum))} (${(r.roi * 100).toFixed(1)}% of money bet) · bets: ${TIER_TXT[G.t || 0]}\n${note}\n🏆 Best 15-min rules judged like real money (300+ trades, record minus luck):\n${top || 'none with 300+ trades yet'}${em ? `\n⏱ Best buy-in minute so far: ${em.x.name} (${em.R.n} trades · ${(em.R.sum / em.R.n * 100).toFixed(1)}¢/contract)` : ''}${out.length ? '\n' + out.join('\n') : ''}`;
 }
 // self-learning switch (Brad 11/25): real 15-min money follows whichever rule has proven itself best lately; with none proven it follows the best long-run record (lateFallback; money stays on, Brad)
-const LATE_FAST = () => [...SWEEP.filter(x => x.kind === 'm15'), { k: 'm12', name: '12th-minute' }, { k: 'm125', name: '12½-minute' }, { k: 'm12b', name: '12th-min · bid 2¢ under' }, { k: 'm12x', name: '12th-min · sell early if it flips' }, ...LATE_FILTERS.map(F => ({ k: F.k, name: F.name, F }))]; // bid / sell-early: real resting bids and real selling built 11/25 evening (Brad: "Do what's needed"); like the others they only get real money after proving themselves
+const LATE_FAST = () => [...SWEEP.filter(x => x.kind === 'm15'), { k: 'm12', name: '12th-minute' }, { k: 'm125', name: '12½-minute' }, ...LATE_FILTERS.map(F => ({ k: F.k, name: F.name, F }))]; // bid / sell-early: real resting bids and real selling built 11/25 evening (Brad: "Do what's needed"); like the others they only get real money after proving themselves
 const lateRecOf = k => { const L = lateState(); return L.v[k] || L.f[k] || swRec(k); };
 const lateWins = k => { const L = lateState(); if (swRec(k)) return swRec(k).nw; return L.f[k] ? Math.max(0, L.v.m12.nw - (L.f[k].s0 || 0)) : (L.v[k] ? L.v[k].nw : 0); }; // 15-min windows each rule has been judged on
 // proven = 50 windows AND 50 trades (a picky filter shares the window count: 11/25 10 PM "all filters" had 35 windows but only 22 trades), recent +2¢
@@ -1176,11 +1116,10 @@ function practiceUpdate() { // Brad 11/27 9:51 PM: a clean Telegram — practice
     (CFG.PAPER === 1 ? `🎯 Model bids (practice): ${P.n} trades ${f(P.sum)} (${c(P.avg)}/contract) — real money after ${CFG.PAPER_PROVE_N}+ trades at +${Math.round(CFG.PAPER_PROVE_EDGE * 100)}¢ and clear of luck\n` : '') +
     `🧾 "${lateName(lateChamp())}" judged like real money: ${rcF(lateChamp())} (trades·¢/contract)\n` +
     `🏟️ Weather/sports practice: ${f(ot)} — real money at +$${CFG.OT_GOAL > 0 ? CFG.OT_GOAL : 10}\n` +
-    `🟣 Polymarket real: ${PMU.hasKeys() ? `${PMU.state.all.n} bets · ${PMU.state.all.w}W·${PMU.state.all.n - PMU.state.all.w}L · ${f(PMU.state.all.sum)}` : 'waiting for API keys'}\n` +
-    `📘 Polymarket paper (same rule): ${PM.state.all.n} trades · ${PM.state.all.w}W·${PM.state.all.n - PM.state.all.w}L · ${f(PM.state.all.sum)} · /poly` + (manLine() ? '\n' + manLine() : '');
+    `🟣 Polymarket real: ${PMU.hasKeys() ? `${PMU.state.all.n} bets · ${PMU.state.all.w}W·${PMU.state.all.n - PMU.state.all.w}L · ${f(PMU.state.all.sum)}` : 'waiting for API keys'}` + (manLine() ? '\n' + manLine() : '');
 }
 const benchLine = () => { const b = benchedNow(); return `🪑 Benched now: ${b.length ? b.join(', ') : 'nothing (every coin and time of day is above −2¢/contract)'}`; };
-const lateLines = () => LATE_VARIANTS.map(x => `${lateLine(x)} · ${lateState().v[x.k].pos.length} open${x.bid ? ` · ${lateState().v[x.k].miss || 0} bids never filled` : ''}${x.exit ? ` · ${(lateState().v[x.k].xn || 0) + lateState().v[x.k].pos.filter(o => o.xp !== undefined).length} sold early (graded ones ${(lateState().v[x.k].xs || 0) >= 0 ? 'saved' : 'cost'} ${money(Math.abs(lateState().v[x.k].xs || 0))} vs holding)` : ''}`).join('\n') + '\n' + LATE_FILTERS.map(fLine).join('\n') + '\n' + benchLine() + '\n' + arbLine() + (CFG.LATE_LIVE === 1 || lateState().live.n || lateState().live.stopped ? '\n' + liveLine() + '\n' + champLine() : '');
+const lateLines = () => LATE_VARIANTS.map(x => `${lateLine(x)} · ${lateState().v[x.k].pos.length} open`).join('\n') + '\n' + LATE_FILTERS.map(fLine).join('\n') + '\n' + benchLine() + '\n' + arbLine() + (CFG.LATE_LIVE === 1 || lateState().live.n || lateState().live.stopped ? '\n' + liveLine() + '\n' + champLine() : '');
 // real money: the 12th-minute strategy on every coin, at the same moment and price the paper test buys (Brad funded $15 on 11/24 after the paper test passed: "go full blown")
 // size grows with the account (1 contract per coin per LATE_PER $); never more than MAX_OPEN_PCT of the money in open positions; reserve kept
 // sizing (Brad 11/25 evening): only once the rule real money follows has PROVEN itself (50+ windows at +2¢): 1 contract per $10 instead of $15, and 2× when the model and a calm market agree, 3× when there's no fresh news either
@@ -1252,9 +1191,8 @@ function realStatsText(R, days) {
     sec('🕐 By time (CT)', R.hour, ['12–6 AM', '6–10 AM', '10 AM–2 PM', '2–6 PM', '6 PM–12 AM']) + '\n\n' + sec('📏 By size', R.size, ['1 contract', '2+ contracts']);
 }
 // how many contracts a real 12th-minute order may be: 1 per LATE_PER $ of the money (× mult), capped so open bets (and resting late bids) stay under MAX_OPEN_PCT and the reserve is kept
-const lateProven = () => { const r = rcRec(lateChamp()); return !!(r && r.n >= 300 && swScore(r) > 0); }; // the rule real money follows has beaten luck under real-money conditions
 async function lateCount(lim, mult, per, sz = lim) { // sz: the leader's price the size rule is judged on (not the limit, which adds a 1¢ grace)
-  const L = lateState(), LV = L.live, a = await account(true), open = LV.pos.reduce((x, o) => x + o.cost, 0) + Object.values(L.lbids || {}).reduce((x, b) => x + Math.max(0, b.n - b.filled) * (b.q + feeTotal(1, b.q)), 0) + OT.liveOpen(), money0 = a.cash + open;
+  const L = lateState(), LV = L.live, a = await account(true), open = LV.pos.reduce((x, o) => x + o.cost, 0) + OT.liveOpen(), money0 = a.cash + open;
   let count = CFG.LATE_EXACT === 1 && (CFG.LATE_MAXN | 0) > 0 ? CFG.LATE_MAXN | 0 : Math.max(1, Math.floor(money0 / per)) * mult; // 12/26 Brad: the size picked with /contracts is the size bought (the $-per-contract rule held Kalshi to 1); the room check below still caps it at 60% of the money in open bets
   if (sz < 0.95) count = Math.min(count, 1); // 12/6 9:34 PM owner: every 15-min market, every window — only the 95¢+ favorites (the one price range with a real-money profit record) get more than 1 contract
   if ((CFG.LATE_MAXN | 0) > 0) count = Math.min(count, CFG.LATE_MAXN | 0); // 12/19 Brad: the cap always holds (was lifted once a rule "proved" itself); only the owner raises it
@@ -1262,11 +1200,11 @@ async function lateCount(lim, mult, per, sz = lim) { // sz: the leader's price t
   while (count > 0 && count * lim + feeTotal(count, lim) > room) count--;
   return { count, room, a, open };
 }
-async function lateLive(m, side, px, name = '12th-minute', { mult = 1, per = CFG.LATE_PER, exit = false, early = false } = {}) {
+async function lateLive(m, side, px, name = '12th-minute', { mult = 1, per = CFG.LATE_PER, early = false } = {}) {
   const LV = lateState().live;
   if (!early && isFast(String(m.ticker).split('-')[0])) USERS.signal({ ticker: m.ticker, ev: m.event_ticker, side, px, c: Date.parse(m.close_time) }); // users' accounts get the same 15-min decision, with their own limits (users.js)
   if (lateLiveSkip(m, px)) return;
-  if (CFG.LATE_LIVE !== 1 || LV.stopped || LV.pos.some(o => o.ev === m.event_ticker) || Object.values(lateState().lbids || {}).some(b => b.ev === m.event_ticker)) return;
+  if (CFG.LATE_LIVE !== 1 || LV.stopped || LV.pos.some(o => o.ev === m.event_ticker)) return;
   const lim = Math.max(px, Math.min(CFG.LATE_MAX, Math.round((px + CFG.LATE_GRACE) * 100) / 100)); // live: a cent of room so a 1¢ tick doesn't miss the fill (live 11/24: 3 of 5 missed)
   let { count, room, a, open } = await lateCount(lim, mult, per, CFG.LATE_AT > 0 ? 1 : px); // 12/8 fix: a 94¢ quote has a 95¢ limit and was getting 2 contracts
   if ((a.held && a.held.has(m.event_ticker)) || restingFor(m.event_ticker)) { log('LATE LIVE skip', m.ticker, side, 'the account already holds or bids on this market (another strategy or a manual bet)'); return; } // never pay both sides of one market
@@ -1296,7 +1234,7 @@ async function lateLive(m, side, px, name = '12th-minute', { mult = 1, per = CFG
     else { log('LATE LIVE retry filled', m.ticker, side, r.px);
       if (part) { const tot = part.total + r.total, n = Math.round((part.filled + r.filled) * 100) / 100; r = { filled: n, total: tot, fees: (part.fees || 0) + (r.fees || 0), px: (part.px * part.filled + r.px * r.filled) / n }; } } }
     } }
-  LV.pos = LV.pos.concat([{ t: m.ticker, ev: m.event_ticker, side, px: r.px, n: r.filled, cost: Math.round(r.total * 100) / 100, c: Date.parse(m.close_time), ...(exit ? { x: 1 } : {}) }]); // x: the "sell early if it flips" rule watches this one
+  LV.pos = LV.pos.concat([{ t: m.ticker, ev: m.event_ticker, side, px: r.px, n: r.filled, cost: Math.round(r.total * 100) / 100, c: Date.parse(m.close_time) }]);
   log('LATE LIVE BUY', m.ticker, side, r.filled, r.px, r.total);
   await saveSettings().catch(() => {});
   S.buyBuf = (S.buyBuf || []).concat([{ name, cost: r.total, cash: a.cash - r.total, line: `${side === 'yes' ? '⬆️' : '⬇️'} ${label(m.ticker).replace(/ ≥ \$[\d,.]+/, '')} · ${r.filled} ${side.toUpperCase()} @ ${cents(r.px)} = ${money(r.total)} · win +${money(r.filled - r.total)}` }]); // sent as one message after the scan (flushBuys)
@@ -1318,16 +1256,11 @@ async function otherLive(m, side, px, name) {
   return { n: r.filled, px: r.px, cost: Math.round(r.total * 100) / 100 };
 }
 const sayP = t => CFG.CLEAN === 1 ? (log('TG practice (not sent)', String(t).replace(/\n/g, ' ⏎ ').slice(0, 900)), Promise.resolve()) : say(t); // practice/test news: Telegram only when CLEAN is 0, else the log + the 3-hourly update
-const PM = poly.create({ req, log, say: t => say(t), sayP: t => sayP(t), cfg: () => CFG, money }); // Polymarket paper (Brad 12/11 9:05 AM CT): same rule as real Kalshi money, no keys, no orders
-let PMU5 = null; const openOf = X => X ? X.state.p.reduce((s, x) => s + x.cost, 0) : 0;
 // v43.38: Kalshi's live price for the same coin, window and side, read just before a real Polymarket buy (at most 1.5 s; null = no answer)
 const KX15 = new Map(); // coin|close ms → Kalshi market, noted by the scan even while Kalshi buying is paused
 async function kxNow(coin, close, up) { const m = KX15.get(coin + '|' + close); if (!m) return null; let t; try { const q = await Promise.race([withLiveQuote(m), new Promise(r => { t = setTimeout(r, 1500, null); })]); return q ? d(q, up ? 'yes_ask' : 'no_ask') : null; } finally { clearTimeout(t); } }
-const PMU = polyus.create({ req, log, say: t => say(t), cfg: () => ownCfg(), money, blocked: () => orderBlock() || (S.paused ? 'paused by you' : null), /* 12/26: /pause used to stop Kalshi only */ startFeed: true, extraOpen: () => openOf(PMU5), kref: (coin, close, up) => { const k = (S.kxAt || {})[coin + '|' + close]; return k ? (up ? k.ya : k.na) : null; }, know: kxNow });
-// v43.20: Polymarket 5-min — paper test of 6 rules (pm5.js); real 5-min buys only while one is proven (Brad 12/13 7:24 PM CT)
+const PMU = polyus.create({ req, log, say: t => say(t), cfg: () => ownCfg(), money, blocked: () => orderBlock() || (S.paused ? 'paused by you' : null), /* 12/26: /pause used to stop Kalshi only */ startFeed: true, kref: (coin, close, up) => { const k = (S.kxAt || {})[coin + '|' + close]; return k ? (up ? k.ya : k.na) : null; }, know: kxNow });
 const FADE = fade.create({ log, say: t => say(t), result: async t => String(((await kalshi('GET', `/markets/${t}`)).market || {}).result || '').toLowerCase() }); // v43.29: underdog test, paper only (fade.js)
-const PM5 = pm5.create({ req, log, say: t => say(t), money });
-PMU5 = polyus.create({ req, log, say: t => say(t), cfg: () => CFG, money, blocked: () => orderBlock(), win: 300, match: /up or down 5m/i, tag: '[5m]', name: '5-min, proven paper rule', rule: () => PM5.rule(), extraOpen: () => openOf(PMU) }); // v43.13: live WebSocket books (pmws.js)
 const USERS = users.create({ req, log, tg, say: (t, x) => say(t, x), cfg: () => CFG, money, cents, label, feeTotal, d, cnt, dbGet, dbPut, dbOpen, blocked: () => orderBlock(), secret: env.USERS_KEY || PEM || 'test-only', publicUrl: PUBLIC_URL, polyus, base: BASE, prefix: PREFIX, test: env.BOT_TEST === '1' }); // v43 (Brad 12/11 2:06 PM CT): other people use the bot with their own Telegram + Kalshi/Polymarket accounts; Brad stays the only admin // Polymarket US REAL money (Brad 12/11 10:01 AM CT, $35 funded): same rule; keys only in Render env
 const OT = other.create({ kalshi, req, log, say: t => say(t), sayP: t => sayP(t), feeTotal, money, cents, cfg: () => CFG, save: () => saveSettings().catch(() => {}), realBuy: otherLive, quote: m => withLiveQuote(m) });
 async function flushConds() { // coins paused/cleared in the same scan share one message (one ETH drop paused all 9 coins = 18 messages on 11/25)
@@ -1376,24 +1309,15 @@ async function lateEntry(m, mins, k, cond) {
     const V = L.v[x.k], o = { t: m.ticker, ev: m.event_ticker, side, px, c: Date.parse(m.close_time), at: Date.now() };
     if (!x.slow) o.f = lateFlags(m, side, px, cond);
     if (!x.slow && CFG.LATE_AM === 1 && usMorning()) o.am = 1; // real money sits these out (real-money-conditions records skip them too)
-    if (x.k === 'm12') { const bid = lateBidPx(px); if (bid > 0) (L.bids = L.bids || {})[m.event_ticker] = { t: m.ticker, ev: m.event_ticker, side, bid, c: o.c }; // the "bid 2¢ under" test waits for a seller at this price
-      const X = L.v.m12x; if (!X.pos.some(y => y.ev === m.event_ticker)) X.pos = X.pos.concat([{ t: m.ticker, ev: m.event_ticker, side, px, c: o.c, at: Date.now() }]).slice(-80); } // the "sell early" twin
     V.pos = V.pos.concat([o]).slice(-80);
     log('LATE', x.k, m.ticker, side, px, `${mins.toFixed(1)} min left`, o.f !== undefined ? `filters ${o.f & 1 ? 'M' : '-'}${o.f & 2 ? 'C' : '-'}${o.f & 4 ? 'N' : '-'}` : '');
     const fail = e => { log('LATE LIVE failed', m.ticker, e.message); return say(buyFailText(x.name, e)); };
     if (x.slow) { if (V.verdict === 'pass') await lateLive(m, side, px, x.name).catch(fail); } // hourly/daily: real money once their own test passed
     else if (x.k === champ) { if (CFG.LATE_SIDE2) (S.liveCand = S.liveCand || []).push({ m, side, px, name: x.name, f: o.f }); else await lateLive(m, side, px, x.name, lateSize(o.f)).catch(fail); } // the 15-min rule real money follows right now
-    else if (x.k === 'm12' && champ === 'm12x') await lateLive(m, side, px, lateName('m12x'), { ...lateSize(o.f), exit: true }).catch(fail); // same buy, then sold early if it flips (lateExitCheck)
-    else if (x.k === 'm12' && champ === 'm12b') await lateBidLive(m, side, px, lateName('m12b'), lateSize(o.f)).catch(fail); // a real bid 2¢ under instead of paying the ask
     else if (x.k === 'm12' && CF && (o.f & CF.need) === CF.need) { if (CF.cap || CFG.LATE_SIDE2) (S.liveCand = S.liveCand || []).push({ m, side, px, name: CF.name, f: o.f }); else await lateLive(m, side, px, CF.name, lateSize(o.f)).catch(fail); } // a filter rule leads: buy only what it would
   }
   await saveSettings().catch(() => {});
 }
-// "bid 2¢ under": the bid is whole cents (Kalshi only takes whole-cent orders), 2¢ under the ask we'd have paid
-const lateBidPx = px => Math.floor((px - 0.02) * 100 + 1e-9) / 100;
-const sideBid = (m, side) => { const ya = d(m, 'yes_ask'); return side === 'yes' ? d(m, 'yes_bid') : (d(m, 'no_bid') > 0 ? d(m, 'no_bid') : (ya > 0 ? 1 - ya : NaN)); }; // what a buyer pays for our side right now
-// paper test: filled only if the ask on our side comes down to our bid before 1 min left (a seller would have hit it); otherwise it's a miss.
-// Real (once this rule leads real money): the same bid really rests on Kalshi and expires by itself at 1 min left (so a restart can't leave one behind).
 // "get in at N%" (Brad 12/26 10:56 PM CT): every 10-second scan, for Brad and for each user on their own setting. Costs one order-book read only when a
 // listed price is near somebody's number; nobody using it = no extra reads and no change to the 12½-minute rule.
 async function earlyEntry(m, mins) {
@@ -1408,103 +1332,6 @@ async function earlyEntry(m, mins) {
   if (mine !== null && l.px >= mine) { const ks = Object.keys(T); if (ks.length > 300) for (const k of ks.slice(0, 200)) delete T[k]; T[ev] = (T[ev] || 0) + 1;
     log('EARLY', m.ticker, l.side, l.px, `${mins.toFixed(1)} min left`);
     await lateLive(q, l.side, l.px, `your ${CFG.LATE_AT}% setting`, { ...lateSize(), early: true }).catch(e => { log('LATE LIVE failed', m.ticker, e.message); return T[ev] > 1 ? null : say(buyFailText(`your ${CFG.LATE_AT}% setting`, e)); }); }
-}
-async function lateBidCheck(m, mins) {
-  const L = lateState(), B = (L.bids || {})[m.event_ticker];
-  if (B && B.t === m.ticker) { const V = L.v.m12b;
-    if (mins < 1.0) { delete L.bids[m.event_ticker]; V.miss = (V.miss || 0) + 1; log('LATE BID missed', m.ticker, B.side, B.bid); }
-    else { const ask = d(m, B.side + '_ask');
-      if (ask > 0 && ask <= B.bid + 1e-9) { delete L.bids[m.event_ticker]; V.pos = V.pos.concat([{ t: B.t, ev: B.ev, side: B.side, px: B.bid, c: B.c, at: Date.now() }]).slice(-80); log('LATE BID filled', m.ticker, B.side, B.bid, `${mins.toFixed(1)} min left`); } } }
-  for (const b of Object.values(L.lbids || {})) {
-    if (b.t !== m.ticker) continue;
-    if (mins < 1.0 || S.paused || CFG.LATE_LIVE !== 1) await lateBidCancel(b, mins < 1.0 ? 'no seller came down by 1 min left' : 'real buying is off or paused');
-    else { const ask = d(m, b.side + '_ask'); if (ask > 0 && ask <= b.q + 0.005) await lateBidFills(b); } // the ask touched our price: see what filled
-  }
-}
-async function lateBidLive(m, side, px, name, { mult = 1, per = CFG.LATE_PER } = {}) {
-  if (lateLiveSkip(m, px)) return;
-  const L = lateState(), LV = L.live, LB = (L.lbids = L.lbids || {}); // memory only (the pinned save has no room); each order expires on Kalshi by itself
-  if (CFG.LATE_LIVE !== 1 || LV.stopped || S.paused || LV.pos.some(o => o.ev === m.event_ticker) || Object.values(LB).some(b => b.ev === m.event_ticker)) return;
-  const q = lateBidPx(px), close = Date.parse(m.close_time), exp = Math.floor((close - 60e3) / 1000);
-  if (!(q >= 0.01) || exp * 1000 < Date.now() + 15e3) { log('LATE BID LIVE skip', m.ticker, 'bid', q, 'too late'); return; }
-  const { count, room, a, open } = await lateCount(q, mult, per);
-  if (count < 1) { log('LATE BID LIVE skip', m.ticker, 'room', room.toFixed(2), 'cash', a.cash, 'open', open.toFixed(2)); return; }
-  const mk = (await kalshi('GET', `/markets/${m.ticker}`)).market || {}, idx = Number.isInteger(mk.exchange_index) ? mk.exchange_index : 0;
-  await ensureShardFunds(idx, count * q + feeTotal(count, q) + 0.02, room);
-  const body = { ticker: m.ticker, side: side === 'yes' ? 'bid' : 'ask', count: count + '.00', price: (side === 'yes' ? q : 1 - q).toFixed(4),
-    time_in_force: 'good_till_canceled', expiration_time: exp, self_trade_prevention_type: 'taker_at_cross', client_order_id: 'kbot-' + crypto.randomUUID(), exchange_index: idx };
-  const o = await kalshi('POST', '/portfolio/events/orders', body);
-  log('LATE BID LIVE', JSON.stringify(body), '->', JSON.stringify(o)); acctCache = null;
-  LB[o.order_id] = { id: o.order_id, t: m.ticker, ev: m.event_ticker, side, q, n: count, c: close, name, filled: 0, cost: 0, fees: 0, cash: a.cash };
-  if (num(o.fill_count) > 0) await lateBidFills(LB[o.order_id]); // the ask was already at our price: filled on the spot
-}
-// book whatever of a real late bid has filled (from Kalshi's own fills) as a real 12th-minute position
-async function lateBidFills(b) {
-  const fills = await pageAll(`/portfolio/fills?order_id=${b.id}`, 'fills');
-  let n = 0, cost = 0, fees = 0;
-  for (const f of fills) { const c = num(f.count_fp ?? f.count), px = b.side === 'yes' ? num(f.yes_price_dollars) : num(f.no_price_dollars); if (!(c > 0) || !(px > 0)) continue; n += c; cost += c * px; fees += d(f, 'fee_cost') || 0; }
-  n = Math.round(n * 100) / 100;
-  if (!(n > b.filled + 1e-9)) return false;
-  const dn = Math.round((n - b.filled) * 100) / 100, total = Math.round((cost + fees - b.cost - b.fees) * 10000) / 10000, dFee = fees - b.fees, LV = lateState().live;
-  b.filled = n; b.cost = cost; b.fees = fees;
-  await rollDay(String(startOfTodayCT())); S.led.spent += total; S.led.n++; S.led.nAuto++; S.led.fees += dFee;
-  const P = LV.pos.find(o => o.oid === b.id);
-  if (P) { P.n = n; P.cost = Math.round((cost + fees) * 100) / 100; P.px = Math.round(cost / n * 10000) / 10000; }
-  else LV.pos = LV.pos.concat([{ t: b.t, ev: b.ev, side: b.side, px: Math.round(cost / n * 10000) / 10000, n, cost: Math.round((cost + fees) * 100) / 100, c: b.c, oid: b.id }]);
-  if (b.filled >= b.n - 1e-9) delete (lateState().lbids || {})[b.id];
-  log('LATE BID LIVE filled', b.t, b.side, dn, 'of', b.n, '@', b.q);
-  S.buyBuf = (S.buyBuf || []).concat([{ name: b.name, cost: total, cash: b.cash - (cost + fees), line: `${b.side === 'yes' ? '⬆️' : '⬇️'} ${label(b.t).replace(/ ≥ \$[\d,.]+/, '')} · ${dn} ${b.side.toUpperCase()} @ ${cents(b.q)} (bid, not ask 💡) = ${money(total)} · win +${money(dn - total)}` }]); // sent with the scan's other buys (flushBuys)
-  acctCache = null; await saveSettings().catch(() => {});
-  return true;
-}
-async function lateBidCancel(b, why) {
-  try { const r = await kalshi('DELETE', `/portfolio/events/orders/${b.id}?market_ticker=${encodeURIComponent(b.t)}`); log('LATE BID LIVE cancel', b.id, b.t, why, JSON.stringify(r)); }
-  catch (e) { if (!/404|not.?found/i.test(e.message)) { log('late bid cancel failed', b.id, e.message); if (Date.now() < b.c - 60e3) return false; } } // 404: already gone (expired or filled); a failed cancel is retried next scan until Kalshi's own expiry (1 min left) has ended it
-  try { await lateBidFills(b); } catch (e) { log('late bid fills check failed', e.message); }
-  delete (lateState().lbids || {})[b.id]; acctCache = null;
-  if (!(b.filled > 0)) log('LATE BID LIVE missed', b.t, b.side, b.q, why);
-  return true;
-}
-// sell (part of) a position we hold: reduce_only, so Kalshi caps it at what we really hold and it can never open or grow a position
-async function placeSell({ ticker, side, count, price }) {
-  const m = (await kalshi('GET', `/markets/${ticker}`)).market || {}, idx = Number.isInteger(m.exchange_index) ? m.exchange_index : 0;
-  price = Math.max(0.01, Math.round(price * 100) / 100); // whole cents: the least we accept per contract
-  const body = { ticker, side: side === 'yes' ? 'ask' : 'bid', count: (Math.floor(count * 100 + 1e-9) / 100).toFixed(2), price: (side === 'yes' ? price : 1 - price).toFixed(4),
-    time_in_force: 'immediate_or_cancel', reduce_only: true, self_trade_prevention_type: 'taker_at_cross', client_order_id: 'kbot-' + crypto.randomUUID(), exchange_index: idx };
-  const o = await kalshi('POST', '/portfolio/events/orders', body);
-  log('SELL', JSON.stringify(body), '->', JSON.stringify(o)); acctCache = null;
-  const filled = num(o.fill_count) || 0, avgYes = num(o.average_fill_price), px = avgYes === avgYes ? (side === 'yes' ? avgYes : 1 - avgYes) : price;
-  const fees = num(o.average_fee_paid) === num(o.average_fee_paid) ? num(o.average_fee_paid) * filled : feeTotal(filled, px);
-  if (filled > 0) { await rollDay(String(startOfTodayCT())); S.led.fees += fees; }
-  return { filled, px, fees, got: filled * px - fees };
-}
-// "sell early if it flips": once our side's bid is 45¢ or less with 15+ seconds left, sell there (both fees counted) instead of riding it to $0.
-// Paper: every m12 trade's twin. Real (once this rule leads real money): the real position bought for it, re-checked on the live order book first.
-async function lateExitCheck(m, mins) {
-  for (const o of lateState().v.m12x.pos) {
-    if (o.t !== m.ticker || o.xp !== undefined || mins < 0.25) continue;
-    const sp = sideBid(m, o.side);
-    if (sp > 0 && sp <= 0.45) { o.xs = sp; o.xp = Math.round((sp - o.px - 0.07 * o.px * (1 - o.px) - 0.07 * sp * (1 - sp)) * 100) / 100; log('LATE EXIT', m.ticker, o.side, 'bought', o.px, 'sold', sp, `${mins.toFixed(1)} min left`, o.xp); }
-  }
-  const LV = lateState().live;
-  for (const o of LV.pos) {
-    if (!o.x || o.t !== m.ticker || (o.sn || 0) >= o.n - 1e-9 || mins < 0.25 || mins > 15 || (o.xt || 0) >= 4 || S.paused || CFG.LATE_LIVE !== 1) continue;
-    if (!(sideBid(m, o.side) <= 0.45)) continue;
-    let q; try { q = await withLiveQuote(m); } catch (e) { continue; }
-    const sp = sideBid(q, o.side); if (!(sp > 0 && sp <= 0.45)) continue; // the live book disagrees: keep holding
-    o.xt = (o.xt || 0) + 1;
-    const left = Math.round((o.n - (o.sn || 0)) * 100) / 100, r = await placeSell({ ticker: o.t, side: o.side, count: left, price: sp - 0.01 }); // a cent of room so a 1¢ tick doesn't miss it
-    if (!(r.filled > 0)) { log('LATE SELL not filled', o.t, o.side, left, 'bid', sp, 'try', o.xt); continue; }
-    const basis = o.cost * r.filled / o.n, pl = Math.round((r.got - basis) * 100) / 100;
-    o.sn = Math.round(((o.sn || 0) + r.filled) * 100) / 100; o.sp = Math.round(((o.sp || 0) + r.got) * 10000) / 10000;
-    LV.xadj = Math.round(((LV.xadj || 0) + pl) * 100) / 100; // Kalshi's settlements only cover what's still held at the close, so the all-time profit adds sales here
-    const done = o.sn >= o.n - 1e-9; if (done) LV.soldT = (LV.soldT || []).concat([o.t]).slice(-12);
-    S.led.pnl = Math.round((S.led.pnl + pl) * 100) / 100; if (done) { if (pl >= 0) S.led.w++; else S.led.l++; S.led.worst = Math.min(S.led.worst, pl); }
-    log('LATE SELL', o.t, o.side, r.filled, '@', r.px, 'bought', o.px, 'pnl', pl, `${mins.toFixed(1)} min left`);
-    const hold = Math.round(o.cost * r.filled / o.n * 100) / 100;
-    await say(`🔻 SOLD EARLY (${lateName('m12x')}) · ${label(o.t).replace(/ ≥ \$[\d,.]+/, '')}\n${r.filled} ${o.side.toUpperCase()} bought @ ${cents(o.px)} → sold @ ${cents(r.px)} with ${mins.toFixed(1)} min left: ${pl >= 0 ? '+' : '−'}${money(Math.abs(pl))} (riding it to a loss would be −${money(hold)})\n📊 Today ${S.led.w}W·${S.led.l}L ${S.led.pnl >= 0 ? '+' : ''}${money(S.led.pnl)}`);
-    await saveSettings().catch(() => {});
-  }
 }
 // "max 2 per side" leading: the scan's candidates are ranked after it (all coins share the window), and only the 2 priced highest per side are bought
 async function flushLiveCand() {
@@ -1586,7 +1413,6 @@ async function lateGrade() {
       const res = String(m.result || '').toLowerCase();
       if (res !== 'yes' && res !== 'no') { if (Date.now() > o.c + 6 * 3600e3) V.pos = V.pos.filter(y => y !== o); continue; }
       let win = res === o.side ? 1 : 0, pnl = Math.round((win - o.px - 0.07 * o.px * (1 - o.px)) * 100) / 100; // taker fee included
-      if (x.exit && o.xp !== undefined) { V.xn = (V.xn || 0) + 1; V.xs = Math.round(((V.xs || 0) + o.xp - pnl) * 100) / 100; pnl = o.xp; win = pnl > 0 ? 1 : 0; } // sold early: its sale is the result (and how it compared with holding)
       graded = true; V.r = V.r.concat([pnl]).slice(-100); V.n += 1; V.w += win; V.sum = Math.round((V.sum + pnl) * 100) / 100; V.pos = V.pos.filter(y => y !== o); lateB(V, pnl);
       if (o.rc & 1) rcAdd(x.k, win, pnl); if (x.k === 'm12' && (o.rc & (1 << 20))) { const R = cbRec('sd1'), q = Math.round((pnl - CFG.SLIP) * 100) / 100; R.n += 1; R.w += win; R.sum = Math.round((R.sum + q) * 100) / 100; } if (x.k === 'm12' && (o.rc & 1)) { const cb = L.cbw = L.cbw || {}; (cb[o.c] = cb[o.c] || []).push({ px: o.px, win }); } if (x.k === 'm12' && o.rc) LATE_FILTERS.forEach((F, i) => { if (o.rc & (2 << i)) rcAdd(F.k, win, pnl); }); // real-money-conditions records
       if (x.k === 'm12') { const B = bnState(), cn = bnCoin(o.t), bk = bnBlock(o.c - 3 * 60e3).k; bnAdd(B.c[cn] = B.c[cn] || [0, 0, 0, 0], pnl); bnAdd(B.t[bk] = B.t[bk] || [0, 0, 0, 0], pnl); } // score the coin and the time of day
@@ -1661,7 +1487,7 @@ function managePaperBids(latest, fast) {
 }
 async function scan(fast) {
   if (!KEY_ID || !SIGN_KEY || !OWNER) return;
-  if (S.paused) { for (const o of Object.values(S.rest || {})) await cancelBid(o, 'bot paused').catch(() => {}); for (const b of Object.values(lateState().lbids || {})) await lateBidCancel(b, 'bot paused').catch(() => {}); return; }
+  if (S.paused) { for (const o of Object.values(S.rest || {})) await cancelBid(o, 'bot paused').catch(() => {}); return; }
   const now = Date.now();
   for (const [k, v] of Object.entries(S.recentAlerts)) if (now - v > 3 * 3600e3) delete S.recentAlerts[k];
   for (const [k, v] of Object.entries(S.pending)) if (now - v.created > 3600e3) delete S.pending[k];
@@ -1688,7 +1514,6 @@ async function scan(fast) {
       continue;
     }
     S.emptyN[series] = 0; (S.everHad = S.everHad || {})[series] = 1;
-    if (isFast(series) && CFG.LATE === 1) for (const m of markets) { const mins = (Date.parse(m.close_time) - now) / 60000; await lateBidCheck(m, mins).catch(e => log('late bid check failed', m.ticker, e.message)); await lateExitCheck(m, mins).catch(e => log('late exit check failed', m.ticker, e.message)); } // before the safety-pause check: jumpy minutes are exactly when a bid fills or a position flips (11/25: the pause skipped them)
     const lo = isFast(series) ? CFG.FAST_MIN_MINUTES : CFG.MIN_MINUTES, hi = isFast(series) ? CFG.FAST_MAX_MINUTES : CFG.MAX_MINUTES;
     const dailyOK = CFG.DAILY === 1 && a.cash + (a.exposure || 0) >= CFG.DAILY_MIN_EQUITY;
     const inWindow = (m, mins) => (mins >= lo && mins <= hi) || (!isFast(series) && dailyOK && mins >= lo && mins <= 1440 && isDailyClose(m.close_time));
@@ -1918,105 +1743,7 @@ async function applySetting(name, raw) {
   return `✅ ${name}: ${old} → ${v} (live now)`;
 }
 
-// ---------- /claude: talk to Claude from Telegram ----------
-const ANTHROPIC_KEY = env.ANTHROPIC_API_KEY || '';
-const CLAUDE_MODEL = env.CLAUDE_MODEL || 'claude-sonnet-5-5';
-const GH_TOKEN = env.GITHUB_TOKEN || '';
-const GH_REPO = env.GITHUB_REPO || '';
 const VERSION = (env.RENDER_GIT_COMMIT || 'local').slice(0, 7);
-const chatHistory = [];
-const proposals = {};
-
-async function gh(method, path, body) {
-  return req('https://api.github.com/repos/' + GH_REPO + path, { method, body, headers: { Authorization: 'Bearer ' + GH_TOKEN, 'User-Agent': 'kalshi-bot', Accept: 'application/vnd.github+json' } });
-}
-async function getSource() { const f = await gh('GET', '/contents/server.js'); return { code: Buffer.from(f.content, 'base64').toString('utf8'), sha: f.sha }; }
-
-const CLAUDE_TOOLS = [
-  { name: 'set_setting', description: 'Change a live bot setting immediately. Names: ' + Object.entries(SETTINGS).map(([n, x]) => `${n} (${x.desc}, ${x.min}-${x.max})`).join('; ') + '; coins (comma list of btc,eth,sol).',
-    input_schema: { type: 'object', properties: { name: { type: 'string' }, value: { type: 'string' } }, required: ['name', 'value'] } },
-  { name: 'control', description: 'pause, resume, lock (stay in confirm mode), auto (allow auto-trading at unlock profit), scan (scan now)',
-    input_schema: { type: 'object', properties: { action: { type: 'string', enum: ['pause', 'resume', 'lock', 'auto', 'scan'] } }, required: ['action'] } },
-  { name: 'get_status', description: 'Live account numbers: cash, profit, today spend, caps, mode, open alerts.', input_schema: { type: 'object', properties: {} } },
-  { name: 'propose_code_change', description: 'Propose an edit to the bot source (server.js, shown in the system prompt). Each edit replaces an exact unique snippet. Brad must tap Approve before it deploys. Use only when a setting cannot do the job.',
-    input_schema: { type: 'object', properties: { summary: { type: 'string', description: 'plain-English one-paragraph summary of what changes and why' },
-      edits: { type: 'array', items: { type: 'object', properties: { old: { type: 'string' }, new: { type: 'string' } }, required: ['old', 'new'] } } }, required: ['summary', 'edits'] } },
-];
-
-async function runTool(name, input) {
-  if (name === 'set_setting') return applySetting(input.name, input.value);
-  if (name === 'control') {
-    const a = input.action;
-    if (a === 'pause') S.paused = true; else if (a === 'resume') S.paused = false;
-    else if (a === 'lock') { S.unlocked = false; S.manualLock = true; } else if (a === 'auto') S.manualLock = false;
-    else if (a === 'scan') { await tick(false, true); return S.lastError ? 'scan error: ' + S.lastError : 'scan done'; }
-    await saveSettings(); return 'done: ' + a;
-  }
-  if (name === 'get_status') { const a = await account(); return JSON.stringify({ mode: S.paused ? 'paused' : S.unlocked ? 'auto' : 'confirm', cash: a.cash, profit: a.profit, spentToday: a.spent, dayCap: a.dayCap, tradeCap: a.tradeCap, settledMarkets: a.settledCount, openAlerts: Object.keys(S.pending).length, lastScan: S.lastScan, lastError: S.lastError, version: VERSION }); }
-  if (name === 'propose_code_change') {
-    if (!GH_TOKEN || !GH_REPO) return 'Code changes are not enabled (GITHUB_TOKEN / GITHUB_REPO missing). Tell Brad.';
-    const { code, sha } = await getSource();
-    let next = code;
-    for (const e of input.edits || []) {
-      const n = next.split(e.old).length - 1;
-      if (n !== 1) return `Edit failed: snippet found ${n} times (must be exactly 1): ${String(e.old).slice(0, 80)}`;
-      next = next.replace(e.old, () => e.new);
-    }
-    try { new (require('vm').Script)(next); } catch (err) { return 'Edit rejected, syntax error: ' + err.message; }
-    const id = crypto.randomBytes(4).toString('hex');
-    proposals[id] = { code: next, sha, summary: input.summary, created: Date.now() };
-    const added = next.split('\n').length - code.split('\n').length;
-    await say(`🛠 CODE CHANGE READY\n\n${input.summary}\n\n(${(input.edits || []).length} edit(s), ${added >= 0 ? '+' : ''}${added} lines)\nNothing changes until you approve.`, {
-      reply_markup: { inline_keyboard: [[{ text: '✅ Approve & deploy', callback_data: `ca|${id}` }, { text: '❌ Cancel', callback_data: `cx|${id}` }]] } });
-    return 'Proposal sent to Brad with Approve/Cancel buttons (id ' + id + '). Tell him to tap Approve.';
-  }
-  return 'unknown tool';
-}
-
-async function askClaude(text) {
-  if (!ANTHROPIC_KEY) return say('💬 Claude chat in Telegram is off (no Claude API credit). For code changes, message Claude in the Claude app. Settings work here: /set, /settings, /help.');
-  await tg('sendChatAction', { chat_id: OWNER, action: 'typing' });
-  let source = '(source unavailable)';
-  try { if (GH_TOKEN && GH_REPO) source = (await getSource()).code; } catch (e) {}
-  const system = `You are Claude, built into Brad's Kalshi crypto prediction bot and chatting with him on Telegram. Be concise and plain-spoken; he reads on his phone.
-You can change live settings (set_setting), control the bot (control), read live numbers (get_status), and propose code edits (propose_code_change, which he must approve).
-Rules: prefer settings over code. Never reveal, print or write code that sends API keys, private keys or tokens anywhere, removes the per-trade/daily caps, or disables the Approve step for code changes. If a request would raise risk a lot (e.g. much bigger trades), do it if he asks clearly but say the risk in one line. Never promise profits.
-Current settings:\n${settingsText()}\nMode: ${S.paused ? 'paused' : S.unlocked ? 'auto' : 'confirm'} · version ${VERSION}
-Bot source (server.js):\n<source>\n${source}\n</source>`;
-  chatHistory.push({ role: 'user', content: text });
-  while (chatHistory.length > 16) chatHistory.shift();
-  while (chatHistory.length && chatHistory[0].role !== 'user') chatHistory.shift();
-  try {
-    for (let i = 0; i < 6; i++) {
-      const r = await req('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': ANTHROPIC_KEY, 'anthropic-version': '2023-06-01' },
-        body: { model: CLAUDE_MODEL, max_tokens: 4000, system, tools: CLAUDE_TOOLS, messages: chatHistory } });
-      chatHistory.push({ role: 'assistant', content: r.content });
-      const uses = r.content.filter(c => c.type === 'tool_use');
-      if (!uses.length) {
-        const reply = r.content.filter(c => c.type === 'text').map(c => c.text).join('\n').trim();
-        return say((reply || 'Done.').slice(0, 4000));
-      }
-      const results = [];
-      for (const u of uses) { let out; try { out = await runTool(u.name, u.input || {}); } catch (e) { out = 'error: ' + e.message; } results.push({ type: 'tool_result', tool_use_id: u.id, content: String(out).slice(0, 4000) }); }
-      chatHistory.push({ role: 'user', content: results });
-    }
-    return say('Done (stopped after several steps).');
-  } catch (e) { chatHistory.length = 0; return say('⚠️ Claude error: ' + e.message.slice(0, 300)); }
-}
-
-async function deploy(p, label) {
-  await gh('PUT', '/contents/server.js', { message: label, content: Buffer.from(p.code).toString('base64'), sha: p.sha });
-}
-async function rollback() {
-  if (!GH_TOKEN || !GH_REPO) return say('Rollback needs GITHUB_TOKEN / GITHUB_REPO.');
-  const commits = await gh('GET', '/commits?path=server.js&per_page=2');
-  if (commits.length < 2) return say('Nothing to roll back to.');
-  const prev = await gh('GET', `/contents/server.js?ref=${commits[1].sha}`);
-  const cur = await getSource();
-  const id = crypto.randomBytes(4).toString('hex');
-  proposals[id] = { code: Buffer.from(prev.content, 'base64').toString('utf8'), sha: cur.sha, summary: 'Roll back to: ' + commits[1].commit.message, created: Date.now() };
-  return say(`↩️ Roll back to the previous version?\n"${commits[1].commit.message.slice(0, 200)}"`, { reply_markup: { inline_keyboard: [[{ text: '✅ Roll back', callback_data: `ca|${id}` }, { text: '❌ Cancel', callback_data: `cx|${id}` }]] } });
-}
 
 // ---------- telegram ----------
 async function ownerSize(o) { // Brad's own size, Kalshi and Polymarket real 15-min bets; users keep theirs
@@ -2056,14 +1783,6 @@ async function onUpdate(u) {
       if (q.from && String(q.from.id) !== OWNER) return;
       const [, a2, n, from] = String(q.data).split('|'), r = a2 === 'menu' ? ownerMenu() : await (act === 'z' ? ownerSize : ownerEntry)(a2 === 'q' ? { want: n } : a2 === 'y' ? { want: n, from, yes: true } : {});
       await tg('answerCallbackQuery', { callback_query_id: q.id, text: r.set !== undefined ? 'Saved' : '' }); await tg('editMessageText', { chat_id: chat, message_id: mid, text: r.text, reply_markup: { inline_keyboard: r.kb } }); return;
-    }
-    if (act === 'ca' || act === 'cx') {
-      const pr = proposals[id]; delete proposals[id];
-      const ans = (t, line) => Promise.all([tg('answerCallbackQuery', { callback_query_id: q.id, text: t }), tg('editMessageText', { chat_id: chat, message_id: mid, text: (q.message.text || '') + '\n\n' + line })]);
-      if (!pr) return ans('Expired', '⏹ No longer active.');
-      if (act === 'cx') return ans('Cancelled', '❌ Cancelled. Nothing changed.');
-      try { await deploy(pr, 'Telegram: ' + pr.summary.slice(0, 120)); return ans('Deploying', '🚀 Approved. Deploying now — I\'ll say 🟢 when the new version is live (about 2 min).'); }
-      catch (e) { return ans('Failed', '⚠️ Deploy failed: ' + e.message.slice(0, 200)); }
     }
     const parts = String(q.data).split('|');
     let p = S.pending[id];
@@ -2177,7 +1896,7 @@ async function onUpdate(u) {
   if (env.BOT_TEST === '1' && /^\/_laterec \w+ /.test(t)) { const [, k, n, sum, ...b] = t.split(/\s+/), R = lateRecOf(k); R.n = +n; R.sum = +sum; R.b = b.map(Number); return; } // tests: set a rule's record
   if (env.BOT_TEST === '1' && /^\/_lateinelig \w+$/.test(t)) { const L = lateState(), k = t.split(' ')[1], R = L.f[k] || L.v[k]; R.b = [25, -2, 10, -1]; return; } // tests: that rule stopped proving itself
   if (env.BOT_TEST === '1' && /^\/_latewindows \d+$/.test(t)) { lateState().v.m12.nw = +t.split(' ')[1]; lateState().v.m12.cs = []; return; } // tests: jump the window count
-  if (env.BOT_TEST === '1' && t === '/_lateclosed') { for (const x of LATE_VARIANTS) for (const o of lateState().v[x.k].pos) o.c = Date.now() - 4 * 60e3; for (const x of SWEEP) for (const o of swRec(x.k).pos) o.c = Date.now() - 4 * 60e3; return; } // tests: pretend the test's windows closed // tests: research findings must not leak into later tests
+  if (env.BOT_TEST === '1' && t === '/_lateclosed') { const c0 = Date.now() - 4 * 60e3; for (const x of LATE_VARIANTS) for (const o of lateState().v[x.k].pos) o.c = c0; for (const x of SWEEP) for (const o of swRec(x.k).pos) o.c = c0; return; } // tests: pretend the test's windows closed // tests: research findings must not leak into later tests
   if (env.BOT_TEST === '1' && t === '/_research') { await runResearch(); return; }
   if (t.startsWith('/research')) return say(S.lastResearch || '🧪 First research run happens ~3 min after start, then every 6 hours.');
   if (t.startsWith('/news')) {
@@ -2213,18 +1932,13 @@ async function onUpdate(u) {
   }
   if (t.startsWith('/coins')) return coverageReport();
   if (t.startsWith('/learn')) return say(calText() + '\n\n' + lanesText());
-  if (t.startsWith('/poly')) { if (PMU.hasKeys()) await PMU.balance().catch(() => {}); return say(PMU.lines() + '\n\n' + PM5.lines() + (PMU5.state.all.n || PMU5.live() ? '\n\n🟣 5-MIN ' + PMU5.lines() : '') + '\n\n' + PM.lines()); }
+  if (t.startsWith('/poly')) { if (PMU.hasKeys()) await PMU.balance().catch(() => {}); return say(PMU.lines()); }
   if (t.startsWith('/paper')) return say(paperText());
   if (t.startsWith('/bids')) { const r = Object.values(S.rest || {}); return say(r.length ? `📋 Resting limit bids (${money(restingCost())} reserved):\n` + r.map(o => `• ${label(o.t)} ${o.side.toUpperCase()} ${o.n} @ ${cents(o.q)} · win chance ${Math.round(o.p * 100)}%${o.filled ? ` · ${o.filled} filled` : ''}`).join('\n') : `📋 No resting bids right now. Limit bids: ${CFG.MAKER === 1 ? 'ON' : 'OFF (/set maker 1)'}`); }
   if (t.startsWith('/settings')) return say('⚙️ Current settings\n' + settingsText() + '\n\nChange one: /set trade 3\nCoins: /set coins all  (or btc,eth,sol,…)');
-  if (t.startsWith('/help')) return say('Commands\n/menu – buttons for everything\n/entry – when you get in, 30–99%\n/contracts – your contracts per bet\n/users – people using the bot\n/claude <anything> – talk to Claude (or just type)\n/status – money & mode\n/stats – is the bot predicting well?\n/settings – see all settings\n/set <name> <value> – change one live\n/scan – scan right now\n/pause /resume\n/lock – stay in confirm mode\n/auto – allow auto-trading\n/auto15 on|off – auto-trade 15-min markets\n/why – why it is or is not trading 15-min markets now\n/report – today: trades, wins, losses, P&L\n/realstats [days] – real 15-min results by price, coin, time and size\n/allstats – every settled bet since the start, by kind, day and price\n/news – market-moving headlines + pauses\n/research – what the self-test learned\n/coins – which coins & markets are live\n/learn – self-learning results per market\n/bids – resting limit bids\n/paper – practice-trading record\n/poly – Polymarket paper record (same rule as Kalshi)\n/users – people using the bot (/adduser <id> [name], /resetstop <id>, /setuser <id> floor|max|stop|reset, /pauseuser, /resumeuser, /removeuser <id>, /usersoff, /userson)\n/rollback – undo the last code change\n\nSettings you can change:\n' + Object.entries(SETTINGS).map(([n, x]) => `${n} – ${x.desc}`).join('\n') + '\ncoins – btc,eth,sol,xrp,doge,bnb,hype,near,zec (or all)');
+  if (t.startsWith('/help')) return say('Commands\n/menu – buttons for everything\n/entry – when you get in, 30–99%\n/contracts – your contracts per bet\n/users – people using the bot\n/status – money & mode\n/stats – is the bot predicting well?\n/settings – see all settings\n/set <name> <value> – change one live\n/scan – scan right now\n/pause /resume\n/lock – stay in confirm mode\n/auto – allow auto-trading\n/auto15 on|off – auto-trade 15-min markets\n/why – why it is or is not trading 15-min markets now\n/report – today: trades, wins, losses, P&L\n/realstats [days] – real 15-min results by price, coin, time and size\n/allstats – every settled bet since the start, by kind, day and price\n/news – market-moving headlines + pauses\n/research – what the self-test learned\n/coins – which coins & markets are live\n/learn – self-learning results per market\n/bids – resting limit bids\n/paper – practice-trading record\n/poly – your Polymarket record\n/users – people using the bot (/adduser <id> [name], /resetstop <id>, /setuser <id> floor|max|stop|reset, /pauseuser, /resumeuser, /removeuser <id>, /usersoff, /userson)\n\nSettings you can change:\n' + Object.entries(SETTINGS).map(([n, x]) => `${n} – ${x.desc}`).join('\n') + '\ncoins – btc,eth,sol,xrp,doge,bnb,hype,near,zec (or all)');
   if (t.startsWith('/set')) { if (!S.settingsReady) return say('⏳ My saved settings haven\'t loaded yet — send that again in a minute so it isn\'t lost.'); const [, name, raw] = t.split(/\s+/); return say(await applySetting(name, raw)); }
-  if (t.startsWith('/rollback')) return rollback();
-  if (t.startsWith('/claude') || !t.startsWith('/')) {
-    const q = msg.text.replace(/^\/claude(@\w+)?\s*/i, '').trim();
-    if (!q) return say('Ask me anything or tell me what to change, e.g.\n/claude only trade ETH and raise trades to $3\n\n(You can also just type without /claude.)');
-    return askClaude(q);
-  }
+  if (!t.startsWith('/') || /^\/(claude|rollback)\b/.test(t)) return say('Tap /menu for buttons or /help for every command.');
   try {
     const a = await account();
     return say(`📊 Status\nMode: ${S.paused ? 'PAUSED' : CFG.PAPER === 1 && CFG.LATE_LIVE === 1 ? `💵 REAL 15-min bets ON · get in at ${CFG.LATE_AT > 0 ? CFG.LATE_AT + '%' : 'normal (12½ min)'} · ${CFG.LATE_MAXN | 0 || 'auto'} contract${(CFG.LATE_MAXN | 0) === 1 ? '' : 's'} a bet (the model strategy below is practice)` : CFG.PAPER === 1 ? '📄 PAPER (practice, no real money)' : S.unlocked ? 'AUTO' : 'CONFIRM (you tap to buy)'}\nAuto 15-min: ${CFG.AUTO_FAST !== 1 ? 'OFF' : S.led.fastOff ? 'STOPPED for today' : S.led.safe ? 'ON · 🛡 SAFE MODE today (1 contract, 5¢+ edges)' : 'ON'} · today ${money(S.led.fast || 0)}/${CFG.FAST_DAY > 0 ? money(CFG.FAST_DAY) : 'no limit'} · result ${(S.led.autoPnl || 0) >= 0 ? '+' : '−'}${money(Math.abs(S.led.autoPnl || 0))}\nAuto hourly: ${CFG.AUTO_HOURLY !== 1 ? 'OFF' : S.led.fastOff ? 'STOPPED for today' : S.led.safe ? 'ON · 🛡 SAFE MODE' : 'ON'} · always-in ${CFG.ALWAYS_IN === 1 ? 'ON' : 'OFF'} · 🛡 reserve ${money(resv(a))} · max ${Math.round(CFG.TRADE_PCT * 100)}% of wallet/trade\nCash: ${money(a.cash)} · 📋 limit bids ${CFG.MAKER === 1 ? `ON (${Object.keys(S.rest || {}).length} resting)` : 'OFF'} · sizing ${CFG.KELLY > 0 ? `½-Kelly, max ${Math.round(CFG.TRADE_PCT * 100)}%/trade` : 'fixed'}\nProfit since start: ${money(a.profit)} (auto at ${money(CFG.UNLOCK_PROFIT)})\nToday: ${money(a.spent)} of ${money(a.dayCap)} · max ${money(a.tradeCap)}/trade\nLast scan: ${S.lastScan ? timeCT(S.lastScan) : 'not yet'}${S.lastError ? '\nLast error: ' + S.lastError : ''}${manLine() ? '\n' + manLine() : ''}\n\n/help for all commands`);
@@ -2256,10 +1970,10 @@ http.createServer((rq, rs) => {
   if (TG_TOKEN) await tg('setMyCommands', { commands: USERS.userCommands }); // everyone else sees only the user commands
   if (TG_TOKEN && OWNER) await tg('setMyCommands', { scope: { type: 'chat', chat_id: OWNER }, commands: [
     { command: 'menu', description: 'Buttons for everything' }, { command: 'entry', description: 'When you get in: 30–99%' }, { command: 'contracts', description: 'Contracts per bet: scale up or down' }, { command: 'users', description: 'Users: approve, pause, limits, remove' },
-    { command: 'claude', description: 'Talk to Claude / ask for changes' }, { command: 'status', description: 'Money, profit & mode' },
+    { command: 'status', description: 'Money, profit & mode' },
     { command: 'stats', description: 'Prediction scorecard' }, { command: 'settings', description: 'See all settings' }, { command: 'set', description: 'Change a setting: /set trade 3' },
     { command: 'scan', description: 'Scan for trades now' }, { command: 'pause', description: 'Stop trading' }, { command: 'resume', description: 'Start again' },
-    { command: 'lock', description: 'Stay in confirm mode' }, { command: 'auto', description: 'Allow auto-trading' }, { command: 'auto15', description: 'Auto 15-min trading on/off' }, { command: 'report', description: 'Today: trades, wins, losses, P&L' }, { command: 'news', description: 'Market-moving news + pauses' }, { command: 'research', description: 'What the self-test learned' }, { command: 'coins', description: 'Which coins/markets are live' }, { command: 'learn', description: 'Self-learning results per market' }, { command: 'bids', description: 'Resting limit bids' }, { command: 'paper', description: 'Practice-trading record' }, { command: 'why', description: 'Why it is/isn\'t trading 15-min now' }, { command: 'rollback', description: 'Undo last code change' },
+    { command: 'lock', description: 'Stay in confirm mode' }, { command: 'auto', description: 'Allow auto-trading' }, { command: 'auto15', description: 'Auto 15-min trading on/off' }, { command: 'report', description: 'Today: trades, wins, losses, P&L' }, { command: 'news', description: 'Market-moving news + pauses' }, { command: 'research', description: 'What the self-test learned' }, { command: 'coins', description: 'Which coins/markets are live' }, { command: 'learn', description: 'Self-learning results per market' }, { command: 'bids', description: 'Resting limit bids' }, { command: 'paper', description: 'Practice-trading record' }, { command: 'why', description: 'Why it is/isn\'t trading 15-min now' },
     { command: 'help', description: 'All commands' }] });
   await loadSettings(); if (S.settingsReady) await Promise.race([dbLoad().catch(() => {}), new Promise(r => setTimeout(r, 12000))]); schedule();
   if (S.settingsReady) saveSettings().catch(() => {}); // mark this copy as the active one
@@ -2465,7 +2179,7 @@ if (env.BOT_TEST !== '1') {
   setTimeout(runResearch, 3 * 60e3); setInterval(runResearch, 6 * 3600e3);
   setTimeout(pollNews, 20e3); setInterval(pollNews, 2 * 60e3);
   setTimeout(() => PMU.selfCheck().catch(() => {}), 25e3);
-  let pmBusy = false, pmReady = false; const pmTry = async () => { if (pmReady) return; if (await pmTakeOver() || Date.now() - BOOT.at > 45e3) { pmReady = true; await USERS.load(); } }; setInterval(async () => { if (pmBusy || S.standby || !S.settingsReady) return; if (!pmReady) { pmBusy = true; try { await pmTry(); } finally { pmBusy = false; } if (!pmReady) return; } pmBusy = true; { const n0 = PMU.state.p.length; try { await PMU.tick(); } catch (e) { log('POLYUS failed', e.message); } if (CFG.LATE_AT > 0 && PMU.state.p.length > n0) saveSettings().catch(() => {}); /* an early bet stays open for minutes: saved at once, so a crash can't buy it twice */ } try { await PMU5.tick(); } catch (e) { log('POLYUS 5m failed', e.message); } try { await PM5.tick(); } catch (e) { log('POLY5 failed', e.message); } try { await PM.tick(); } catch (e) { log('POLY failed', e.message); } try { await USERS.tick(); await USERS.idle(); await USERS.flush(); } catch (e) { log('USERS failed', e.message); } finally { pmBusy = false; } }, 10e3); // Polymarket paper: buys at 12½ min, settles from Polymarket's resolution
+  let pmBusy = false, pmReady = false; const pmTry = async () => { if (pmReady) return; if (await pmTakeOver() || Date.now() - BOOT.at > 45e3) { pmReady = true; await USERS.load(); } }; setInterval(async () => { if (pmBusy || S.standby || !S.settingsReady) return; if (!pmReady) { pmBusy = true; try { await pmTry(); } finally { pmBusy = false; } if (!pmReady) return; } pmBusy = true; { const n0 = PMU.state.p.length; try { await PMU.tick(); } catch (e) { log('POLYUS failed', e.message); } if (CFG.LATE_AT > 0 && PMU.state.p.length > n0) saveSettings().catch(() => {}); /* an early bet stays open for minutes: saved at once, so a crash can't buy it twice */ } try { await USERS.tick(); await USERS.idle(); await USERS.flush(); } catch (e) { log('USERS failed', e.message); } finally { pmBusy = false; } }, 10e3); // Brad's Polymarket and the users: buy at 12½ min, settle from the exchange
   let noteBusy = false, noteLast = '', cmdLast = ''; setInterval(async () => { if (noteBusy || S.standby || !S.settingsReady || !DB.on || !dbOpen()) return; noteBusy = true; // v42.8: Claude's 2-hour check reports reach Telegram through Neon (no keys leave Render)
     try { const c = await dbGet('claude_cmd'); if (c && c.id && c.id !== cmdLast && /^\/resetstop -?\d{4,15}$/.test(String(c.cmd || ''))) { cmdLast = c.id; await dbq("delete from bot_state where k = 'claude_cmd'"); const r = await USERS.admin('/resetstop', c.cmd); await say('🤖 Claude (on your request): ' + r); } } catch (e) { log('CMD failed', e.message); } // v43.8: the only command Claude can send is /resetstop (Brad 12/11 10:13 PM: "Reset jerms stop now")
     try { const n = await dbGet('claude_note'); if (n && n.id && n.text && n.id !== noteLast) { noteLast = n.id; await dbq("delete from bot_state where k = 'claude_note'"); await say('🤖 COO CHECK (Claude)\n' + String(n.text).slice(0, 3500)); } }

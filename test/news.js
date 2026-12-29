@@ -106,5 +106,7 @@ ok(!news.releaseWindow(Date.parse('2026-12-25T13:40:00Z')) && news.releaseWindow
   ok(!pauses('Federal Reserve Rate Hikes Put the US Economy on a New Monetary Policy Path - kalkine.co.uk', N) && !pauses("Donald Trump Brands Federal Reserve 'Most Dangerous Enemy' After Two Rate Hikes Under His Chosen Chair - International Business Times UK", M), 'commentary about past "rate hikes" does not pause (live 12/28 10:54 PM and 12/29 5:20 AM CT)');
   ok(pauses('Fed hikes rates by half a point in emergency move - Reuters', T) && pauses('Federal Reserve announces surprise rate cuts - AP', T) && pauses('Fed raises rates a quarter point - CNBC', Date.parse('2026-12-09T19:01:00Z')), 'real Fed moves still pause: surprises any day, decisions on meeting day'); }
 
+ok(!pauses('Top Weekly Crypto News: Ripple Joins BlackRock and Barclays in Ireland, China to Expand Bitcoin Mining Crackdown - Coinpedia', Date.parse('2026-12-28T00:00:30Z')), 'a weekly news roundup does not pause (live 12/27 6:00 PM CT)');
+
 console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

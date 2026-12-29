@@ -1,11 +1,23 @@
 # Kalshi crypto prediction bot
 
-Fully automatic Kalshi crypto bot: BTC, ETH, SOL, XRP, DOGE, BNB, HYPE, NEAR and ZEC on 15-minute, hourly and daily (5 PM ET) markets. Prices from Coinbase, Kraken, Bitstamp, Gemini and Hyperliquid; learns from 72h of price history every 6h and from its own real wins/losses per market type (losing types must show a bigger edge or sit out 6h). Reports everything in Telegram (/coins, /learn, /why, /report).
+Fully automatic bot for 15-minute crypto up/down markets (BTC, ETH, SOL, XRP, DOGE, BNB, HYPE, NEAR, ZEC) on Kalshi, with the same rule mirrored on Polymarket US. Everything is run and reported in Telegram.
 
-Runs on Render (`npm start`). Secrets live only in Render environment variables:
-`KALSHI_KEY_ID`, `KALSHI_PRIVATE_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `ANTHROPIC_API_KEY`, `GITHUB_TOKEN`, `GITHUB_REPO`, `BOT_START_TS`.
+**The rule:** about 12½ minutes into each window, buy the favorite priced 95–99¢, 1 contract by default. On Kalshi it sits out sudden price moves and major news. Everything else (hourly/daily, sweeps, resting bids, sports, weather, underdogs) is practice only.
+
+**Status:** no strategy here has a proven edge. At these prices one loss wipes out dozens of wins.
+
+## Files
+- `server.js` – main loop, Kalshi trading, reports, Telegram commands
+- `polyus.js`, `pmws.js` – Polymarket US trading and live prices
+- `users.js` – invited users, each on their own account and limits
+- `news.js` – news and event pauses
+- `other.js`, `fade.js`, `research.js` – practice tests and research
+- `dbwin.js` – database time windows (keeps within the free plan)
+
+## Run and test
+`npm start` runs it (hosted on Render). `npm test` runs every test against fake exchanges: no network, no real orders. Keys live only in Render environment variables.
 
 ## Disclaimer
-Trading on Kalshi risks losing money. This bot's model has no guaranteed edge; past results don't predict future ones. Use small amounts. Not financial advice.
+Trading risks losing money. Past results don't predict future ones. Use small amounts. Not financial advice.
 
 See SECURITY.md.

@@ -72,8 +72,7 @@ const btn = (a, i = 0) => a.reply_markup.inline_keyboard[0][i].callback_data;
   await send(post, '/set coins btc,eth'); await wait(200);
   await send(post, '/status'); await wait(300); ok(/Cash: \$7\.76/.test(lastMsg().text) && /CONFIRM/.test(lastMsg().text), '/status shows live wallet and mode');
   await send(post, '/stats'); await wait(200); ok(/no alerts settled yet/.test(lastMsg().text), '/stats with no data');
-  await send(post, 'hello'); await wait(200); ok(/Claude chat in Telegram is off/.test(lastMsg().text), 'plain text explains Claude chat is off');
-  await send(post, '/rollback'); await wait(200); ok(/needs GITHUB_TOKEN/.test(lastMsg().text), '/rollback explains missing token');
+  for (const c of ['hello', '/rollback', '/claude raise my bets', 'raise my bets']) { const o0 = W.orders.length; await send(post, c); await wait(200); ok(/\/menu/.test(lastMsg().text) && W.orders.length === o0, `"${c}" changes nothing: chat and self-editing code are gone, it points to the menu`, lastMsg().text); }
   await send(post, '/pause'); await wait(200);
   market('KXBTCD', 'btc', 40, 60040, 0.16); const before = alerts().length;
   await send(post, '/scan'); await wait(500); ok(alerts().length === before, 'paused bot sends no alerts');
