@@ -72,6 +72,11 @@ const btn = (a, i = 0) => a.reply_markup.inline_keyboard[0][i].callback_data;
   await send(post, '/set coins btc,eth'); await wait(200);
   await send(post, '/status'); await wait(300); ok(/Cash: \$7\.76/.test(lastMsg().text) && /CONFIRM/.test(lastMsg().text), '/status shows live wallet and mode');
   await send(post, '/stats'); await wait(200); ok(/no alerts settled yet/.test(lastMsg().text), '/stats with no data');
+  { const P = async () => { await send(post, '/_poly BTC'); await wait(150); return lastMsg().text; };
+    ok(/^POLY open/.test(await P()), 'Polymarket buys on by default', lastMsg().text);
+    await send(post, '/pausepoly'); await wait(300); ok(/Polymarket buys are paused. Kalshi keeps going/.test(lastMsg().text) && pinnedBlob().PP === 1 && !pinnedBlob().paused, '/pausepoly stops only Polymarket and is saved', lastMsg().text); ok(/^POLY paused by you/.test(await P()), 'Polymarket buys are blocked');
+    await send(post, '/pause'); await wait(200); await send(post, '/resume'); await wait(300); ok(/Polymarket buys are still paused/.test(lastMsg().text) && /^POLY paused by you/.test(await P()), '/resume brings Kalshi back and says Polymarket is still off', lastMsg().text);
+    await send(post, '/resumepoly'); await wait(300); ok(/running again/.test(lastMsg().text) && !pinnedBlob().PP && /^POLY open/.test(await P()), '/resumepoly turns it back on'); }
   for (const c of ['hello', '/rollback', '/claude raise my bets', 'raise my bets']) { const o0 = W.orders.length; await send(post, c); await wait(200); ok(/\/menu/.test(lastMsg().text) && W.orders.length === o0, `"${c}" changes nothing: chat and self-editing code are gone, it points to the menu`, lastMsg().text); }
   await send(post, '/pause'); await wait(200);
   market('KXBTCD', 'btc', 40, 60040, 0.16); const before = alerts().length;

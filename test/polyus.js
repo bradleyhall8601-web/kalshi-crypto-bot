@@ -117,6 +117,16 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
     ok(await go(0, 0.93) === 0 && lg.some(l => /97¢ here, 93¢ on Kalshi/.test(l)), 'Kalshi 93¢, here 97¢ → no buy', lg.slice(-2).join(' | '));
     ok(asked[0][0] === 'BTC' && asked[0][1] === (WQ + 900) * 1000 && asked[0][2] === true, 'asks for the same coin, window and side', JSON.stringify(asked[0]));
     ok(await go(1, 0.95) === 1, 'Kalshi exactly at the floor → buys'); ok(await go(2, null) === 1, 'no Kalshi price → buys as before'); ok(await go(3, 'err') === 1, 'a failed Kalshi read → buys as before'); ok(await go(4, 0.9, false) === 0 && asked[asked.length - 1][2] === false, 'the Down side is checked too'); }
+  { // v43.41: the owner's Polymarket buys obey Kalshi's pauses, per coin, and their own pause button
+    const WH = W4 + 900 * 800; shortOk = true; dry = 0; cash = 100; for (const k of Object.keys(books)) delete books[k];
+    books['cpc-btc-updown-15m-x'] = { bids: [lv(0.96, 30)], offers: [lv(0.97, 30)] }; books['cpceth-eth-updown-15m-x'] = { bids: [lv(0.96, 30)], offers: [lv(0.97, 30)] };
+    let H = {}, B = null; const lg = [], X = polyus.create({ req, env, cfg: () => C, now: () => T, log: (...a) => lg.push(a.join(' ')), feed: null, hold: c => H[c] || null, blocked: () => B });
+    const go = async i => { win(WH + 900 * i); T = (WH + 900 * i + 750) * 1000; const n = orders.length; await X.tick(); return orders.slice(n).map(o => (o.marketSlug.match(/-(btc|eth)-/) || [])[1]).join(','); };
+    let r = await go(0); ok(r === 'btc,eth', 'no pause → both bought, as before', r);
+    H = { BTC: 'BTC sudden drop' }; r = await go(1); ok(r === 'eth' && lg.some(l => /paused like Kalshi: BTC sudden drop/.test(l)), 'BTC paused on Kalshi → only BTC sits out here', r);
+    H = { BTC: 'news', ETH: 'news' }; r = await go(2); ok(r === '', 'a news pause stops every coin', r);
+    H = {}; B = 'paused by you'; r = await go(3); ok(r === '', 'the Polymarket pause button stops all buys', r); B = null; r = await go(4); ok(r === 'btc,eth', 'and they start again after it', r);
+    const open = X.state.p.length; H = { BTC: 'news', ETH: 'news' }; B = 'paused by you'; for (const p of X.state.p) settle[p.slug] = 1; polyus._resetSettle(); T = (WH + 900 * 5 + 200) * 1000; for (let i = 0; i < 12 && X.state.p.length; i++) { await X.settle(); T += 50e3; } ok(open === 5 && X.state.p.length === 0, 'open bets still settle while paused', `${open} → ${X.state.p.length}`); for (const k of Object.keys(settle)) delete settle[k]; polyus._resetSettle(); }
   { // 12/26: "get in at N%" — buys from the live feed as soon as the leading side reaches the number
     const fb = {}; const FK = { book: x => { const k = x.replace(/-w\w+$/, ''); return fb[k] ? { ...fb[k] } : null; }, healthy: () => true, want: () => {} };
     const CE = { ...C, LATE_MIN: 0.7, LATE_AT: 70, LATE_MAXN: 3 }, sd = [], E = polyus.create({ req, env, cfg: () => CE, now: () => T, say: async t => sd.push(t), log: (...a) => logs.push(a.join(' ')), feed: FK }), N = polyus.create({ req, env, cfg: () => C, now: () => T, log: () => {}, feed: FK });

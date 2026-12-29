@@ -336,6 +336,7 @@ W.shards = { 0: 0.66, 2: 0 };
   pA15.close_time = new Date(Date.now() + 1.5 * 60e3).toISOString(); pA15.yes_bid_dollars = '0.4000'; pA15.yes_ask_dollars = '0.4200'; // SOL flips mid-pause
   await send('/_fasttick'); await wait(3500);
   ok(msgs().some(m => /🚧 .*trading paused — BTC sudden drop/.test(m)), 'a BTC drop pauses every coin', last());
+  { await send('/_poly ETH'); await wait(150); ok(/^POLY open \| .*BTC sudden/.test(last()), 'the same BTC drop holds the Polymarket buys of every coin (v43.41)', last()); }
   pB15.close_time = new Date(Date.now() + 0.9 * 60e3).toISOString();
   await send('/_fasttick'); await wait(3500);
   // 15d (pause messages): no "clear" until 3 calm minutes; a flicker stays one "paused"; a new pause after a "clear" is always said

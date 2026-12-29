@@ -59,7 +59,7 @@ async function settlementOf(slug, req, now) {
        v = Number(s && s.settlement), ok = v === 0 || v === 1; SETL.set(slug, { v: ok ? v : null, at: t }); return ok ? v : null; }
   catch (e) { if (/-> 404/.test(e.message)) return null; if (/-> 429/.test(e.message)) { GW_COOL = t + 20e3; SETL.set(slug, { v: null, at: t, lim: t }); } throw e; }
 }
-function create({ req: req0, log: log0 = () => {}, win = WIN, match = /up or down 15m/i, tag = '', name = '12½-minute, same rule as Kalshi', rule = null, extraOpen = () => 0, say = async () => {}, cfg = () => ({}), money = x => '$' + x.toFixed(2), env = process.env, now = () => Date.now(), blocked = () => null, startFeed = false, feed = undefined, kref = null, know = null }) {
+function create({ req: req0, log: log0 = () => {}, win = WIN, match = /up or down 15m/i, tag = '', name = '12½-minute, same rule as Kalshi', rule = null, extraOpen = () => 0, say = async () => {}, cfg = () => ({}), money = x => '$' + x.toFixed(2), env = process.env, now = () => Date.now(), blocked = () => null, hold = () => null, startFeed = false, feed = undefined, kref = null, know = null }) {
   const sign = signer(env.POLY_US_KEY_ID, env.POLY_US_SECRET);
   // v43.20: the same code also runs the 5-min markets (win 300) once a 5-min paper rule is proven — `rule()` then gives its entry seconds and
   // price band (inside the shared latemin/latemax), and returns null while nothing is proven (no real 5-min buys at all)
@@ -95,6 +95,7 @@ function create({ req: req0, log: log0 = () => {}, win = WIN, match = /up or dow
     const C = cfg(), RR = R(), lo = Math.max(Number(C.LATE_MIN) || 0.9, RR ? RR.lo : 0), hi = Math.min(Number(C.LATE_MAX) || 0.99, RR ? RR.hi : 1), maxN = (C.LATE_MAXN | 0) || 2, slug = m.slug, coin = String(m.question).split(' ')[0].toUpperCase();
     if (state.p.some(x => x.slug === slug)) return; // already in this market (an early buy survives a restart, state.done doesn't)
     state.done[slug] = now();
+    { const h = hold(coin); if (h) return log('POLYUS skip', slug, 'paused like Kalshi:', h); } // v43.41 (Brad 12/29 1:22 PM CT: "triggered as the same as kalshi is"): news and price-shock pauses stop these buys too
     // v43.14: live 12/12 4:27 PM the REST book (and its 20 s shared cache) showed SOL 93/94¢ while the live feed showed 96/98¢ — the IOC at
     // the REST price expired and the feed's price was right. So the live feed is the primary book; REST only when the feed has nothing.
     let B = fbook(slug), src = 'feed';
@@ -124,7 +125,7 @@ function create({ req: req0, log: log0 = () => {}, win = WIN, match = /up or dow
     const open = state.p.reduce((s, x) => s + x.cost, 0) + (Number(extraOpen()) || 0), money0 = cash.bp + open;
     while (n > 0 && open + n * px + fee(n, px) > 0.6 * money0) n--;
     if (n < 1 || n * px + fee(n, px) > cash.bp - 0.5) return log('POLYUS skip', slug, 'room', r2(cash.bp), 'open', r2(open));
-    const why = blocked(); if (why) return log('POLYUS skip', slug, why);
+    const why = blocked() || hold(coin); if (why) return log('POLYUS skip', slug, why);
     // v43.38: the 12/27 rule, set before the data came in: "once 30 of these bets have settled, skip them if the group is losing". At 30 (12/28 12:01 PM CT): 28W·2L, down $0.76.
     // So the normal-look buy asks Kalshi's live book for the same side first; under the floor there = no buy here. No answer in time changes nothing (the bet goes out as before).
     if (know && !(Number(C.LATE_AT) > 0)) { let k = null; try { k = await know(coin, close * 1000, up); } catch (e) { /* no answer */ } if (k > 0 && k < Math.min(lo, 0.95)) return log('POLYUS skip', slug, up ? 'Up' : 'Down', `${Math.round(px * 1000) / 10}¢ here, ${Math.round(k * 1000) / 10}¢ on Kalshi`); }
@@ -202,7 +203,7 @@ function create({ req: req0, log: log0 = () => {}, win = WIN, match = /up or dow
       const E = state.el && state.el.start === start ? state.el : (state.el = { start, list: [], at: 0, tr: {} });
       if (!E.list.length && now() - E.at > 30e3) { E.at = now(); try { E.list = await markets(close); FEED.want(E.list.map(m => m.slug)); } catch (e) { err('early markets', e); } }
       const got = [];
-      for (const m of E.list) { if (state.done[m.slug] || state.p.some(x => x.slug === m.slug) || (E.tr[m.slug] || 0) >= 3) continue;
+      for (const m of E.list) { if (blocked() || hold(String(m.question).split(' ')[0].toUpperCase())) continue; /* a pause must not use up the 3 tries */ if (state.done[m.slug] || state.p.some(x => x.slug === m.slug) || (E.tr[m.slug] || 0) >= 3) continue;
         const B = fbook(m.slug); if (!B) continue; const mid = (B.bid + B.ask) / 2, px = mid >= 0.53 ? B.ask : mid <= 0.47 ? r4(1 - B.bid) : 0; if (!(px >= at / 100) || px > (Number(cfg().LATE_MAX) || 0.99)) continue;
         E.tr[m.slug] = (E.tr[m.slug] || 0) + 1;
         try { const p = await enter(m, close); if (p && p.slug) got.push(p); } catch (e) { err(`early entry ${m.slug}`, e); }
