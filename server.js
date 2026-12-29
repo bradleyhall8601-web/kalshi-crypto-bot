@@ -371,7 +371,8 @@ async function dbLoad() { // after the pinned settings: fill back the history th
     if (x && x.sw && typeof x.sw === 'object' && SWEEP.every(y => !swRec(y.k).n)) { swState(); const L = lateState(); L.sw = x.sw; got.push('buy-in tests'); }
     if (x && Array.isArray(x.otp) && !OT.state.p.length) { OT.load({ p: x.otp }); got.push(`${OT.state.p.length} open weather/sports practice bets`); }
     if (x && Array.isArray(x.schist) && !(S.sc.hist || []).length) { S.sc.hist = x.schist; got.push('calibration history'); }
-    if (x && x.polyus && typeof x.polyus === 'object' && !PMU.state.all.n && !PMU.state.p.length) { PMU.load(x.polyus); got.push(`Polymarket real record (${PMU.state.all.n} bets, ${PMU.state.p.length} open)`); }
+    if (x && x.polyus && typeof x.polyus === 'object' && !handedPm && (PMU.state.all.n || PMU.state.p.length)) { PMU.merge(x.polyus); got.push(`Polymarket real record joined to the bets since the restart (${PMU.state.all.n} bets)`); }
+    else if (x && x.polyus && typeof x.polyus === 'object' && !PMU.state.all.n && !PMU.state.p.length) { PMU.load(x.polyus); got.push(`Polymarket real record (${PMU.state.all.n} bets, ${PMU.state.p.length} open)`); }
     if (x && x.fade && !Object.keys(FADE.state.r).length && !FADE.state.p.length) { FADE.load(x.fade); got.push('underdog test'); }
     if (x && x.lrn && typeof x.lrn === 'object' && !(S.learn && Object.keys(S.learn).length)) { S.learn = x.lrn; got.push('research results'); }
     log('DB loaded', x ? `saved ${Math.round((Date.now() - (x.at || 0)) / 60e3)} min ago` : 'empty', got.join(', ') || '(nothing to fill)');
@@ -389,9 +390,10 @@ async function leaseCheck() { // a newer copy wrote its start time into the pinn
 }
 async function pmHandOver() { // v42.9: on hand-over, pass the Polymarket records straight to the new copy (Neon 'extras' is written only every 30 min, so a restart lost recent bets and re-sent old results — live 12/11 1:17 PM)
   if (!DB.on) return; try { await dbPut('pmhand', { at: Date.now(), from: BOOT.id, polyus: PMU.blob(), fade: FADE.blob(), users: USERS.S.ready ? USERS.handBlob() : null }); log('PM HANDOVER saved', `real ${PMU.state.all.n} bets / ${PMU.state.p.length} open`); } catch (e) { log('PM HANDOVER save failed', e.message); } }
+let handedPm = false; // the old copy handed its full Polymarket record over: never add the saved one on top
 async function pmTakeOver() { // the new copy: take the old copy's hand-over if it was written after this copy started
   if (!DB.on) return false; try { const h = await dbGet('pmhand'); if (!h || !(Number(h.at) > BOOT.at) || h.from === BOOT.id) return false;
-    if (h.polyus) PMU.load(h.polyus); if (h.fade) FADE.load(h.fade); if (h.users) await USERS.load(h.users); log('PM HANDOVER loaded', `real ${PMU.state.all.n} bets / ${PMU.state.p.length} open`); return true; } catch (e) { log('PM HANDOVER load failed', e.message); return false; } }
+    if (h.polyus) { PMU.load(h.polyus); handedPm = true; } if (h.fade) FADE.load(h.fade); if (h.users) await USERS.load(h.users); log('PM HANDOVER loaded', `real ${PMU.state.all.n} bets / ${PMU.state.p.length} open`); return true; } catch (e) { log('PM HANDOVER load failed', e.message); return false; } }
 process.on('SIGTERM', () => { S.standby = true; log('SIGTERM', BOOT.id, '— standing down'); setTimeout(() => process.exit(0), 1500); }); // Render's shutdown signal (60 s after the new copy is live)
 const cnt = (o, k = 'count') => { const a = num(o[k + '_fp']); return a === a ? a : (num(o[k]) || 0); };
 const feeTotal = (c, p) => Math.ceil(0.07 * c * p * (1 - p) * 100 - 1e-9) / 100;
@@ -1265,7 +1267,7 @@ const polyHold = coin => { const ev = eventPause(); if (ev) return ev; const c =
 const polyBlocked = () => orderBlock() || (S.paused || S.polyPaused ? 'paused by you' : null);
 const PMU = polyus.create({ req, log, say: t => say(t), cfg: () => ownCfg(), money, blocked: polyBlocked, /* 12/26: /pause used to stop Kalshi only */ hold: polyHold, startFeed: true, kref: (coin, close, up) => { const k = (S.kxAt || {})[coin + '|' + close]; return k ? (up ? k.ya : k.na) : null; }, know: kxNow });
 const FADE = fade.create({ log, say: t => say(t), result: async t => String(((await kalshi('GET', `/markets/${t}`)).market || {}).result || '').toLowerCase() }); // v43.29: underdog test, paper only (fade.js)
-const USERS = users.create({ req, log, tg, say: (t, x) => say(t, x), cfg: () => CFG, money, cents, label, feeTotal, d, cnt, dbGet, dbPut, dbOpen, blocked: () => orderBlock(), secret: env.USERS_KEY || PEM || 'test-only', publicUrl: PUBLIC_URL, polyus, base: BASE, prefix: PREFIX, test: env.BOT_TEST === '1' }); // v43 (Brad 12/11 2:06 PM CT): other people use the bot with their own Telegram + Kalshi/Polymarket accounts; Brad stays the only admin // Polymarket US REAL money (Brad 12/11 10:01 AM CT, $35 funded): same rule; keys only in Render env
+const USERS = users.create({ req, log, tg, say: (t, x) => say(t, x), cfg: () => CFG, money, cents, label, feeTotal, d, cnt, dbGet, dbPut, dbOpen, stored: () => DB.on, blocked: () => orderBlock(), secret: env.USERS_KEY || PEM || 'test-only', publicUrl: PUBLIC_URL, polyus, base: BASE, prefix: PREFIX, test: env.BOT_TEST === '1' }); // v43 (Brad 12/11 2:06 PM CT): other people use the bot with their own Telegram + Kalshi/Polymarket accounts; Brad stays the only admin // Polymarket US REAL money (Brad 12/11 10:01 AM CT, $35 funded): same rule; keys only in Render env
 const OT = other.create({ kalshi, req, log, say: t => say(t), sayP: t => sayP(t), feeTotal, money, cents, cfg: () => CFG, save: () => saveSettings().catch(() => {}), realBuy: otherLive, quote: m => withLiveQuote(m) });
 async function flushConds() { // coins paused/cleared in the same scan share one message (one ETH drop paused all 9 coins = 18 messages on 11/25)
   const b = S.condBuf || []; if (!b.length) return; S.condBuf = [];

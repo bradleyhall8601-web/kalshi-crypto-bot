@@ -117,6 +117,13 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
     ok(await go(0, 0.93) === 0 && lg.some(l => /97¢ here, 93¢ on Kalshi/.test(l)), 'Kalshi 93¢, here 97¢ → no buy', lg.slice(-2).join(' | '));
     ok(asked[0][0] === 'BTC' && asked[0][1] === (WQ + 900) * 1000 && asked[0][2] === true, 'asks for the same coin, window and side', JSON.stringify(asked[0]));
     ok(await go(1, 0.95) === 1, 'Kalshi exactly at the floor → buys'); ok(await go(2, null) === 1, 'no Kalshi price → buys as before'); ok(await go(3, 'err') === 1, 'a failed Kalshi read → buys as before'); ok(await go(4, 0.9, false) === 0 && asked[asked.length - 1][2] === false, 'the Down side is checked too'); }
+  { // v43.42: restarted while the database was down, bet, then the saved history arrives
+    const mk = () => polyus.create({ req, env, cfg: () => C, now: () => T, log: () => {}, feed: null }), rk = (n, w, sum) => ({ n, w, sum, cost: n }), k0 = '2026-12-31';
+    const A = mk(); A.load({ all: rk(2893, 2797, -37), hi: rk(2803, 2720, -25), lo: rk(90, 77, -12), kx: { hi: rk(251, 243, -2.74) }, day: { k: k0, ...rk(80, 78, -0.5), start: 20, stopped: false }, p: [{ slug: 'a', coin: 'BTC', up: true, px: 0.97, n: 1, fee: 0, cost: 0.97, c: T + 9e5, at: T }] });
+    const N = mk(); N.load({ all: rk(3, 2, -0.9), hi: rk(3, 2, -0.9), lo: rk(0, 0, 0), kx: { hi: rk(2, 1, -0.95), lo: rk(1, 1, 0.05) }, day: { k: k0, ...rk(3, 2, -0.9), start: 19, stopped: false }, p: [{ slug: 'b', coin: 'ETH', up: true, px: 0.96, n: 1, fee: 0, cost: 0.96, c: T + 9e5, at: T }, { slug: 'a', coin: 'BTC', up: true, px: 0.97, n: 1, fee: 0, cost: 0.97, c: T + 9e5, at: T }] });
+    N.merge(JSON.parse(JSON.stringify(A.blob()))); const s = N.state;
+    ok(s.all.n === 2896 && s.all.w === 2799 && Math.abs(s.all.sum + 37.9) < 1e-9 && s.hi.n === 2806 && s.lo.n === 90 && s.kx.hi.n === 253 && s.kx.lo.n === 1, 'old and new Polymarket records are joined, nothing lost', JSON.stringify([s.all, s.kx]));
+    ok(s.day.n === 83 && s.day.start === 20 && !s.day.stopped, 'the same day keeps counting from its real start', JSON.stringify(s.day)); ok(s.p.map(x => x.slug).join() === 'a,b' && s.done.a && s.done.b, 'open bets from both, each once', s.p.map(x => x.slug).join()); }
   { // v43.41: the owner's Polymarket buys obey Kalshi's pauses, per coin, and their own pause button
     const WH = W4 + 900 * 800; shortOk = true; dry = 0; cash = 100; for (const k of Object.keys(books)) delete books[k];
     books['cpc-btc-updown-15m-x'] = { bids: [lv(0.96, 30)], offers: [lv(0.97, 30)] }; books['cpceth-eth-updown-15m-x'] = { bids: [lv(0.96, 30)], offers: [lv(0.97, 30)] };

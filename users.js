@@ -63,7 +63,7 @@ function cleanPem(raw) { // accept the key pasted any way (spaces, \n, one line)
 
 function create(o) {
   const { req, log = () => {}, tg, say = async () => {}, cfg = () => ({}), money, cents, label = t => t, feeTotal, d, cnt,
-    dbGet, dbPut, dbOpen = () => true, blocked = () => null, secret, publicUrl = '', polyus, base, prefix = '/trade-api/v2', now = () => Date.now(), test = false } = o;
+    dbGet, dbPut, dbOpen = () => true, stored = () => true, blocked = () => null, secret, publicUrl = '', polyus, base, prefix = '/trade-api/v2', now = () => Date.now(), test = false } = o;
   const KEY = crypto.hkdfSync('sha256', Buffer.from(String(secret || '')), Buffer.from('kbot-users-v1'), Buffer.from('creds'), 32);
   const U = {}; // chat id → user
   const live = {}; // chat id → { k: Kalshi client, pm: Polymarket instance } (decrypted only in memory)
@@ -354,6 +354,7 @@ function create(o) {
   async function onMessage(msg) { // any private message from someone who isn't the owner — returns true when handled
     const id = String(msg.chat.id), t = String(msg.text || '').trim().toLowerCase(), u = U[id];
     if (msg.chat.type !== 'private') return true; // groups: ignore
+    if (!S.ready && stored()) { await send(id, 'The bot is restarting. Your account and settings are safe. Try again in a few minutes.'); return true; } // v43.42: users not loaded yet (database down at a restart) — they were told "This is a private bot" and filed as new requests
     if (!u || u.status === 'removed') {
       const name = [msg.from && msg.from.first_name, msg.from && msg.from.last_name].filter(Boolean).join(' ') || 'someone', un = msg.from && msg.from.username ? ' @' + msg.from.username : '';
       if (Object.keys(S.asked).length > 500) S.asked = {}; // v43.18: strangers' access requests can't grow memory without limit
@@ -422,7 +423,7 @@ function create(o) {
   }
   function listText() {
     const xs = people(), w = waiting();
-    return `👥 USERS${S.off ? ' (⏸ all off)' : ''}\n${w.length ? `🔔 WAITING FOR YOU\n${w.map(([id, x]) => `• ${x.name} (${id}) · asked ${ctTime(x.at)} CT ${ctDay(x.at).slice(5).replace('-', '/')}`).join('\n')}\n\n` : ''}${xs.length ? xs.map(userText).join('\n') + '\n\nTap a name to manage them.' : 'No users yet. Tap Invite someone below.'}`;
+    return `👥 USERS${S.off ? ' (⏸ all off)' : ''}\n${w.length ? `🔔 WAITING FOR YOU\n${w.map(([id, x]) => `• ${x.name} (${id}) · asked ${ctTime(x.at)} CT ${ctDay(x.at).slice(5).replace('-', '/')}`).join('\n')}\n\n` : ''}${xs.length ? xs.map(userText).join('\n') + '\n\nTap a name to manage them.' : S.ready ? 'No users yet. Tap Invite someone below.' : '⏳ Your users are still loading after a restart. They are safe; look again in a few minutes.'}`;
   }
   async function admin(t, raw) { // owner commands — returns a reply, or null when not a user command
     const a = String(raw || '').trim().split(/\s+/), cmd = t.split(/\s+/)[0].replace(/@\w+$/, '');

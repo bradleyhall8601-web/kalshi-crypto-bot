@@ -237,5 +237,10 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
     let has = false; U2.enc && (has = true); await U2.load(); const p0 = puts; U2.S.dirty = true; await U2.tick(); const shut = puts - p0; open = true; U2.S.dirty = true; await U2.tick();
     ok(has && shut === 0 && puts === p0 + 1, 'routine save waits for the database window, then happens once', `${shut} ${puts - p0}`);
     open = false; U2.S.dirty = true; await U2.save(true); ok(puts === p0 + 2, 'a change a person made is saved at once, window or not'); }
+  { // v43.42: restarted while the database is down — a user is not a stranger
+    let up = false; const said = [], asks = [], D3 = new Map([['users', JSON.stringify({ at: T, off: false, u: { 7770001: { id: '7770001', name: 'Kim', status: 'pending', created: T } } })]]);
+    const U3 = users.create({ req, tg: async (m, b) => { said.push(b); return { ok: true }; }, say: async t => { asks.push(t); }, cfg: () => CFG, money, cents, label: x => x, feeTotal: () => 0.01, d, cnt, dbGet: async k => { if (!up) throw new Error('database HTTP 402'); return D3.has(k) ? JSON.parse(D3.get(k)) : null; }, dbPut: async () => {}, blocked: () => null, secret: 'test-only', publicUrl: 'https://bot.test', polyus, base: 'https://k.test', now: () => T, test: true });
+    await U3.load(); await U3.onMessage(msg('7770001', '/status')); ok(/restarting/.test(said.slice(-1)[0].text) && !asks.length && /still loading/.test(await U3.admin('/users', '/users')), 'users not loaded yet: "restarting", no false access request, /users says they are loading', said.slice(-1)[0].text);
+    up = true; await new Promise(r => setTimeout(r, 500)); ok(U3.S.ready && U3.U['7770001'], 'they come back by themselves once the database answers'); }
   console.log(`\nRESULT: ${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
 })().catch(e => { console.log('CRASH', e.stack); process.exit(1); });

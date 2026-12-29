@@ -240,8 +240,14 @@ function create({ req: req0, log: log0 = () => {}, win = WIN, match = /up or dow
     return `🟣 POLYMARKET REAL (${on() ? 'ON' : 'OFF — /set polylive 1'}; same rule as Kalshi)\n💰 Cash ${state.cash ? money(state.cash.cur) : '…'}\n📅 Today ${D.n} · ${D.w}W·${D.n - D.w}L · ${f(D.sum)}${state.day.stopped ? ' · 🛑 day stop' : ''}\n📊 All ${A.n} · ${A.w}W·${A.n - A.w}L · ${f(A.sum)} (95¢+ ${state.hi.n}: ${f(state.hi.sum)} · under 95¢ ${state.lo.n}: ${f(state.lo.sum)})\n⏳ ${state.p.length} open` + (state.last && now() - state.last.at < 3600e3 ? `\n⚠️ ${state.last.what}: ${state.last.msg}` : '');
   }
   function blob() { return { all: state.all, hi: state.hi, lo: state.lo, day: state.day, p: state.p, ...(state.kx ? { kx: state.kx } : {}), noShort: state.noShort, noShortWhy: state.noShortWhy || '' }; }
+  // v43.42: started without its history (database down), traded, and now the saved history arrives: old + new, nothing lost, no bet twice
+  function merge(b) { if (!b || typeof b !== 'object') return; const c = JSON.parse(JSON.stringify(blob())), add = (x, y) => ({ ...rec(), n: (x.n || 0) + (y.n || 0), w: (x.w || 0) + (y.w || 0), sum: r2((x.sum || 0) + (y.sum || 0)), cost: r2((x.cost || 0) + (y.cost || 0)) }), R = x => x || rec();
+    load(b); for (const k of ['all', 'hi', 'lo']) state[k] = add(state[k], R(c[k]));
+    state.day = b.day && c.day && b.day.k === c.day.k ? { ...state.day, ...add(state.day, c.day), stopped: !!(b.day.stopped || c.day.stopped) } : { ...rec(), start: 0, stopped: false, ...c.day };
+    if (c.kx) for (const g of Object.keys(c.kx)) (state.kx = state.kx || {})[g] = add(R(state.kx[g]), c.kx[g]);
+    state.p = state.p.concat(c.p.filter(x => !state.p.some(y => y.slug === x.slug))); if (c.noShort) { state.noShort = c.noShort; state.noShortWhy = c.noShortWhy; } for (const x of state.p) state.done[x.slug] = x.at || now(); }
   function load(b) { if (!b || typeof b !== 'object') return; for (const k of ['all', 'hi', 'lo']) if (b[k] && typeof b[k].n === 'number') state[k] = { ...rec(), ...b[k] }; if (b.day && b.day.k) state.day = { ...rec(), start: 0, stopped: false, ...b.day }; if (b.kx && typeof b.kx === 'object') state.kx = b.kx; if (Array.isArray(b.p)) state.p = b.p.filter(x => x && x.slug); state.noShort = b.noShortWhy ? (b.noShort || '') : ''; state.noShortWhy = b.noShortWhy || ''; /* v43.10: a flag saved without its reason came from the 429 defect — cleared */ for (const x of state.p) state.done[x.slug] = x.at || now(); }
-  return { state, tick, settle, enter, markets, balance, selfCheck, lines, blob, load, live: on, hasKeys: () => !!sign };
+  return { state, tick, settle, enter, markets, balance, selfCheck, lines, blob, load, merge, live: on, hasKeys: () => !!sign };
 }
 
 function secretShape(secretB64) { // length facts + whether a 64-byte secret's second half matches the public key of its first half; never any key material
