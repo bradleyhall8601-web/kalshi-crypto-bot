@@ -29,7 +29,14 @@ const CHAIN = /\b(bitcoin|ethereum|btc|eth) (network|blockchain|chain|core|mainn
 // a regulator only counts when crypto is what it's acting on (live 11/25 8:55 PM CT: "SEC Orders CARZIQO to Halt Unregistered Investment Scheme" paused trading 15 min)
 const REGULATOR = /\b(sec|cftc|us treasury|treasury (department|secretary)|white house)\b/i;
 const CRYPTO = /\b(bitcoin|btc|ether(eum)?|eth|crypto(currency|currencies)?|stablecoins?|etfs?|exchanges?)\b/i;
-const MAJOR = { test: t => VENUE.test(t) || CHAIN.test(t) || (REGULATOR.test(t) && CRYPTO.test(t)) };
+// Google's Gemini AI is not the Gemini exchange (live 12/29 9:28 AM CT: "Google discloses breach of Gemini testing environment involving Gemini 4 Carbon code" paused trading 15 min)
+const GEMINI_AI = /\b(google|deepmind|alphabet|gemini (?:\d|ai|app|apps|models?|pro|ultra|flash|nano|cli|code|live))\b/i;
+const GEMINI_EXCHANGE = /\b(gemini (?:crypto )?exchange|winklevoss|crypto|bitcoin|btc|ether(?:eum)?|eth|withdrawals?|customer funds|hot wallets?|stablecoins?)\b/i;
+const noGeminiAI = t => /\bgemini\b/i.test(t) && GEMINI_AI.test(t) && !GEMINI_EXCHANGE.test(t) ? t.replace(/\bgemini\b/gi, '') : t;
+const MAJOR = { test: x => { const t = noGeminiAI(x); return VENUE.test(t) || CHAIN.test(t) || (REGULATOR.test(t) && CRYPTO.test(t)); } };
+// "rate hikes" / "rate cuts" as a noun talks about past or future moves; the event itself is a verb ("Fed hikes rates"). Live 12/28 10:54 PM and 12/29 5:20 AM CT:
+// "Federal Reserve Rate Hikes Put the US Economy on a New … Path" and "Trump Brands Federal Reserve 'Most Dangerous Enemy' After Two Rate Hikes…" each paused trading 10 min
+const noRateNoun = t => t.replace(/\b(?:interest[- ])?rate[- ](?:hikes|cuts)\b/gi, '');
 // commentary, previews and explainers describe events, they aren't the event: log them, don't pause
 const NOT_EVENT = /\b(analysis|analyst|inside|mystery|explained|explainer|week ahead|what|why|how|could|may|might|warns?|warning|concerns?|calls? for|opinion|preview|prediction|forecast|outlook|lessons|report on|case study|maps|risks?|expects?|monitors?|awaits?|awaited|eyed|in focus|forfeiture|seeks?|seizes?|seizure|recover(?:y|ing|s)?|replacement|working with|behind|reckoning|victims?|lessons? from|aftermath|sought|fees? to (?:return|unfreeze)|courts?|judge|injunction|freezing order|docs|documents|filings?|phishing|scam(?:s|mers?)?|beware|bait(?:s|ed)?|asset freeze|secures?|can (?:freeze|take|help|stop|trace|track)|getting (?:it|them|funds|crypto|money) back|takes? (?:months|years))\b|\?/i; // 11/25: 'Behind Binance hack, a reckoning…' and 'Tether … sought 20% fees from hack victims' paused trading; 11/26: 'Binance hack: court freezes $6.5bn, beware phishing', 'Binance Hack: Court Docs Reveal…' (the Oct 29 hack) and 'Scammers bait TRON users with frozen USDT, then drain…'; 11/27 4:01 AM CT: 'Tether can freeze stolen crypto in minutes. Getting it back can take years.' (an explainer) paused the 4:15 AM window
 // a macro pause needs US policy itself in the headline (not gold prices in India or a fund manager's view)
@@ -56,7 +63,7 @@ function decisionWindow(ms = Date.now()) {
 }
 function classify(title, now = Date.now()) {
   const h = headline(title), event = !NOT_EVENT.test(h);
-  const crit = CRITICAL.test(h), macro = MACRO.test(h) && POLICY_SHOCK.test(h) && US_POLICY.test(h) && event && !OUTLOOK.test(h) && !(DATA.test(h) && !FED_MOVE.test(h) && !releaseWindow(now))
+  const crit = CRITICAL.test(h), macro = MACRO.test(h) && POLICY_SHOCK.test(noRateNoun(h)) && US_POLICY.test(h) && event && !OUTLOOK.test(h) && !(DATA.test(h) && !FED_MOVE.test(h) && !releaseWindow(now))
     && !(FED_DECIDES.test(h) && !FED_SURPRISE.test(h) && !decisionWindow(now));
   if (crit && MAJOR.test(h) && event) return { level: 'critical', pauseMin: 15 };
   if (macro) return { level: 'macro', pauseMin: 10 }; // checked before critical-minor: 'Fed hikes rates … in emergency move' matched 'emergency' and was filed as a minor hack-type story

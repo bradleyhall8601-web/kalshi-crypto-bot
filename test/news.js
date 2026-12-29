@@ -99,5 +99,12 @@ ok(!news.calendarPause(Date.parse('2026-11-26T13:30:00Z')), 'no 8:30 AM ET data 
 ok(news.calendarPause(Date.parse('2026-11-27T13:30:00Z')) && news.calendarPause(Date.parse('2026-11-25T13:30:00Z')), '…but the day before and after still pause at 8:30 ET');
 ok(!news.releaseWindow(Date.parse('2026-12-25T13:40:00Z')) && news.releaseWindow(Date.parse('2026-12-24T13:40:00Z')), 'no release window on Christmas; there is one on Dec 24');
 
+{ const T = Date.parse('2026-12-29T15:28:30Z'), N = Date.parse('2026-12-29T04:54:30Z'), M = Date.parse('2026-12-29T11:20:30Z');
+  ok(!pauses('Google discloses breach of Gemini testing environment involving Gemini 4 Carbon code - Crypto Briefing', T), "Google's Gemini AI is not the Gemini exchange (live 12/29 9:28 AM CT false pause)");
+  ok(pauses('Gemini hacked: $300M drained from hot wallets - CoinDesk', T) && pauses('Gemini halts withdrawals after breach - Reuters', T) && pauses('Gemini exchange breach traced to Google Cloud keys - Bloomberg', T), 'a hack or halt at the Gemini exchange still pauses, even when Google is named');
+  ok(pauses('Coinbase breach exposes keys, Google Gemini used in attack - Reuters', T), 'another big venue in the same headline still pauses');
+  ok(!pauses('Federal Reserve Rate Hikes Put the US Economy on a New Monetary Policy Path - kalkine.co.uk', N) && !pauses("Donald Trump Brands Federal Reserve 'Most Dangerous Enemy' After Two Rate Hikes Under His Chosen Chair - International Business Times UK", M), 'commentary about past "rate hikes" does not pause (live 12/28 10:54 PM and 12/29 5:20 AM CT)');
+  ok(pauses('Fed hikes rates by half a point in emergency move - Reuters', T) && pauses('Federal Reserve announces surprise rate cuts - AP', T) && pauses('Fed raises rates a quarter point - CNBC', Date.parse('2026-12-09T19:01:00Z')), 'real Fed moves still pause: surprises any day, decisions on meeting day'); }
+
 console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
