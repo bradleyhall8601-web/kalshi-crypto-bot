@@ -2,7 +2,7 @@
 
 Fully automatic bot for 15-minute crypto up/down markets (BTC, ETH, SOL, XRP, DOGE, BNB, HYPE, NEAR, ZEC) on Kalshi, with the same rule mirrored on Polymarket US. Everything is run and reported in Telegram.
 
-**The rule:** about 12½ minutes into each window, buy the favorite priced 95–99¢, 1 contract by default. On Kalshi it sits out sudden price moves and major news. Everything else (hourly/daily, sweeps, resting bids, sports, weather, underdogs) is practice only.
+**The rule:** about 12½ minutes into each window, buy the favorite priced 95–99¢, 1 contract by default. It sits out sudden price moves and major news on Kalshi, and for the owner's Polymarket buys. Everything else (hourly/daily, sweeps, resting bids, sports, weather, underdogs) is practice only.
 
 **Status:** no strategy here has a proven edge. At these prices one loss wipes out dozens of wins.
 

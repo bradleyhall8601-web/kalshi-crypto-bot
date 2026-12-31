@@ -354,7 +354,7 @@ function create(o) {
   async function onMessage(msg) { // any private message from someone who isn't the owner — returns true when handled
     const id = String(msg.chat.id), t = String(msg.text || '').trim().toLowerCase(), u = U[id];
     if (msg.chat.type !== 'private') return true; // groups: ignore
-    if (!S.ready && stored()) { await send(id, 'The bot is restarting. Your account and settings are safe. Try again in a few minutes.'); return true; } // v43.42: users not loaded yet (database down at a restart) — they were told "This is a private bot" and filed as new requests
+    if (!S.ready && stored()) { await send(id, 'The bot is restarting. Saved accounts come back by themselves. Try again in a few minutes.'); return true; } // v43.42: users not loaded yet (database down at a restart) — they were told "This is a private bot" and filed as new requests
     if (!u || u.status === 'removed') {
       const name = [msg.from && msg.from.first_name, msg.from && msg.from.last_name].filter(Boolean).join(' ') || 'someone', un = msg.from && msg.from.username ? ' @' + msg.from.username : '';
       if (Object.keys(S.asked).length > 500) S.asked = {}; // v43.18: strangers' access requests can't grow memory without limit
@@ -423,7 +423,7 @@ function create(o) {
   }
   function listText() {
     const xs = people(), w = waiting();
-    return `👥 USERS${S.off ? ' (⏸ all off)' : ''}\n${w.length ? `🔔 WAITING FOR YOU\n${w.map(([id, x]) => `• ${x.name} (${id}) · asked ${ctTime(x.at)} CT ${ctDay(x.at).slice(5).replace('-', '/')}`).join('\n')}\n\n` : ''}${xs.length ? xs.map(userText).join('\n') + '\n\nTap a name to manage them.' : S.ready ? 'No users yet. Tap Invite someone below.' : '⏳ Your users are still loading after a restart. They are safe; look again in a few minutes.'}`;
+    return `👥 USERS${S.off ? ' (⏸ all off)' : ''}\n${w.length ? `🔔 WAITING FOR YOU\n${w.map(([id, x]) => `• ${x.name} (${id}) · asked ${ctTime(x.at)} CT ${ctDay(x.at).slice(5).replace('-', '/')}`).join('\n')}\n\n` : ''}${xs.length ? xs.map(userText).join('\n') + '\n\nTap a name to manage them.' : S.ready ? 'No users yet. Tap Invite someone below.' : '⏳ Your users are still loading after a restart. Saved users come back by themselves; look again in a few minutes.'}`;
   }
   async function admin(t, raw) { // owner commands — returns a reply, or null when not a user command
     const a = String(raw || '').trim().split(/\s+/), cmd = t.split(/\s+/)[0].replace(/@\w+$/, '');
