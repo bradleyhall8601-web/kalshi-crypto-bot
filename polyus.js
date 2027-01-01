@@ -150,7 +150,10 @@ function create({ req: req0, log: log0 = () => {}, win = WIN, match = /up or dow
     const why = blocked() || hold(coin); if (why) return log('POLYUS skip', slug, why);
     // v43.38: the 12/27 rule, set before the data came in: "once 30 of these bets have settled, skip them if the group is losing". At 30 (12/28 12:01 PM CT): 28W·2L, down $0.76.
     // So the normal-look buy asks Kalshi's live book for the same side first; under the floor there = no buy here. No answer in time changes nothing (the bet goes out as before).
-    if (know && !(Number(C.LATE_AT) > 0)) { let k = null; try { k = await know(coin, close * 1000, up); } catch (e) { /* no answer */ } if (k > 0 && k < Math.min(lo, 0.95)) return log('POLYUS skip', slug, up ? 'Up' : 'Down', `${Math.round(px * 1000) / 10}¢ here, ${Math.round(k * 1000) / 10}¢ on Kalshi`); }
+    if (know && !(Number(C.LATE_AT) > 0)) { let k = null; try { k = await know(coin, close * 1000, up); } catch (e) { /* no answer */ } if (k > 0 && k < Math.min(lo, 0.95)) return log('POLYUS skip', slug, up ? 'Up' : 'Down', `${Math.round(px * 1000) / 10}¢ here, ${Math.round(k * 1000) / 10}¢ on Kalshi`);
+      // v43.45 (owner 1/1 4:03 PM CT: "You make all the calls"): Kalshi's own buyer never pays over latemax, so a side Kalshi prices above it is a bet the Kalshi bot skips.
+      // Here it fills at 99¢ (whole cents) to win 1¢. 12/28–1/1: 80 of these won ~+$0.77, 2 lost −$1.98 (HYPE 12/28 11:15 AM, 1/1 9:30 AM). Same band as Kalshi now.
+      if (k > hi + 1e-9) return log('POLYUS skip', slug, up ? 'Up' : 'Down', `${Math.round(px * 1000) / 10}¢ here, ${Math.round(k * 1000) / 10}¢ on Kalshi: over ${Math.round(hi * 100)}¢, Kalshi skips it`); }
     // live 12/11 11:57: IOC at exactly the quoted price expired unfilled 3 of 3 — like Kalshi, allow 1¢ of grace, then one re-quote and retry up to 3¢ above the quote (never past latemax)
     const place = async (yp, q) => { const lim = r4(up ? Math.min(hi, yp + 0.01) : Math.max(1 - hi, yp - 0.01));
       const body = { marketSlug: slug, side: up ? 'BID' : 'ASK', price: { value: lim.toFixed(3), currency: 'USD' }, quantity: String(q), time_in_force: 'TIME_IN_FORCE_IMMEDIATE_OR_CANCEL' };
