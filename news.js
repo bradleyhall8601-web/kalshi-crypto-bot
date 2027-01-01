@@ -33,7 +33,12 @@ const CRYPTO = /\b(bitcoin|btc|ether(eum)?|eth|crypto(currency|currencies)?|stab
 const GEMINI_AI = /\b(google|deepmind|alphabet|gemini (?:\d|ai|app|apps|models?|pro|ultra|flash|nano|cli|code|live))\b/i;
 const GEMINI_EXCHANGE = /\b(gemini (?:crypto )?exchange|winklevoss|crypto|bitcoin|btc|ether(?:eum)?|eth|withdrawals?|customer funds|hot wallets?|stablecoins?)\b/i;
 const noGeminiAI = t => /\bgemini\b/i.test(t) && GEMINI_AI.test(t) && !GEMINI_EXCHANGE.test(t) ? t.replace(/\bgemini\b/gi, '') : t;
-const MAJOR = { test: x => { const t = noGeminiAI(x); return VENUE.test(t) || CHAIN.test(t) || (REGULATOR.test(t) && CRYPTO.test(t)); } };
+// other countries have an "SEC" too (Ghana, Nigeria, the Philippines, Thailand…); theirs does not move the market. Live 1/1 5:53 AM and 1:21 PM CT:
+// "BoG, SEC ban crypto firms from using 'guaranteed', 'assured' in promotions" (the Bank of Ghana) paused trading 15 min each time. Any sign of the US keeps it.
+const FOREIGN_SEC = /\b(ghana|bog|nigeria|cbn|philippines?|bsp|thailand|thai|sri lanka|zambia|zimbabwe|bangladesh|pakistan)\b/i;
+const US_SIGN = /\b(?:us|usa|united states|america|american|washington|cftc|treasury|white house)\b|\bu\.s\./i;
+const noForeignSec = t => FOREIGN_SEC.test(t) && !US_SIGN.test(t) ? t.replace(/\bsec\b/gi, '') : t;
+const MAJOR = { test: x => { const t = noForeignSec(noGeminiAI(x)); return VENUE.test(t) || CHAIN.test(t) || (REGULATOR.test(t) && CRYPTO.test(t)); } };
 // "rate hikes" / "rate cuts" as a noun talks about past or future moves; the event itself is a verb ("Fed hikes rates"). Live 12/28 10:54 PM and 12/29 5:20 AM CT:
 // "Federal Reserve Rate Hikes Put the US Economy on a New … Path" and "Trump Brands Federal Reserve 'Most Dangerous Enemy' After Two Rate Hikes…" each paused trading 10 min
 const noRateNoun = t => t.replace(/\b(?:interest[- ])?rate[- ](?:hikes|cuts)\b/gi, '');

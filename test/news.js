@@ -108,5 +108,12 @@ ok(!news.releaseWindow(Date.parse('2026-12-25T13:40:00Z')) && news.releaseWindow
 
 ok(!pauses('Top Weekly Crypto News: Ripple Joins BlackRock and Barclays in Ireland, China to Expand Bitcoin Mining Crackdown - Coinpedia', Date.parse('2026-12-28T00:00:30Z')), 'a weekly news roundup does not pause (live 12/27 6:00 PM CT)');
 
+{ const T = Date.parse('2027-01-01T19:21:53Z');
+  ok(!pauses('BoG, SEC ban crypto firms from using ‘guaranteed’, ‘assured’ in promotions - GBC Ghana Online', T) && !pauses('BoG, SEC ban crypto firms from using ‘guaranteed’, ‘assured’ in promotions - Asaase Radio', T), "Ghana's SEC does not pause trading (live 1/1 5:53 AM and 1:21 PM CT)");
+  ok(!pauses('Nigeria SEC bans crypto ads - Punch', T) && !pauses('Philippines SEC halts crypto exchange - Inquirer', T), "nor do other countries' SECs");
+  ok(pauses('SEC halts trading in crypto ETFs - Reuters', T) && pauses('SEC sues crypto exchange - Bloomberg', T) && pauses('SEC bans crypto lending - CNBC', T), 'the US SEC still pauses');
+  ok(pauses('US SEC halts crypto exchange tied to Nigeria - Reuters', T) && pauses('U.S. SEC charges crypto exchange over Philippines token - AP', T), 'the US SEC still pauses when another country is named');
+  ok(pauses('Binance halts withdrawals in Nigeria - Reuters', T) && pauses('Binance hacked, Thailand SEC investigates - Reuters', T), 'a big exchange still pauses wherever it happens'); }
+
 console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
