@@ -59,6 +59,28 @@ async function settlementOf(slug, req, now) {
        v = Number(s && s.settlement), ok = v === 0 || v === 1; SETL.set(slug, { v: ok ? v : null, at: t }); return ok ? v : null; }
   catch (e) { if (/-> 404/.test(e.message)) return null; if (/-> 429/.test(e.message)) { GW_COOL = t + 20e3; SETL.set(slug, { v: null, at: t, lim: t }); } throw e; }
 }
+// v43.43: all finished bets are asked about in ONE request (the market list, by slug) instead of one request per market. Live 12/31: one window's results took up to 5 minutes
+// because 429s kept landing on the one-by-one reads. Checked live 12/31 7:09 PM CT: a list row with status RESOLVED ("final, won't change" in their docs) carries the same answer as /settlement.
+// Anything the list does not answer clearly (missing, odd prices, still open 10 min after the close) goes to the old single read, so a change on their side cannot lose a result.
+let LIST_OFF = 0; const LIST_MAX = 20;
+function resultOf(m) { // 1 = Up won, 0 = Down won, null = not final yet, undefined = the list does not say
+  const st = String((m && m.status) || ''); if (!st || /UNSPECIFIED$/.test(st)) return undefined; if (!/(^|_)RESOLVED$/.test(st)) return null;
+  const sides = Array.isArray(m.marketSides) ? m.marketSides : [], price = l => { const x = sides.filter(q => q && q.long === l); return x.length === 1 && x[0].price !== null && x[0].price !== undefined && x[0].price !== '' ? Number(x[0].price) : NaN; };
+  const up = price(true), dn = price(false); return (up === 1 && dn === 0) ? 1 : (up === 0 && dn === 1) ? 0 : undefined;
+}
+async function settleList(bets, req, now, log = () => {}) { // bets: [{ slug, c }]; fills SETL for everyone, returns how many became final
+  const t = now(); if (t < GW_COOL || t < LIST_OFF) return 0;
+  const need = [...new Map(bets.map(b => [b.slug, b])).values()].filter(b => { const c = SETL.get(b.slug); return !(c && (c.v === 0 || c.v === 1 || t - c.at < 40e3)); }).slice(0, LIST_MAX);
+  if (!need.length) return 0;
+  const before = new Map(need.map(b => [b.slug, SETL.get(b.slug)])), undo = slug => { if (before.get(slug)) SETL.set(slug, before.get(slug)); else SETL.delete(slug); };
+  for (const b of need) SETL.set(b.slug, { ...(before.get(b.slug) || {}), v: null, at: t });
+  let list; try { const r = await req(`${GW}/v1/markets?limit=${LIST_MAX}&${need.map(b => 'slug=' + encodeURIComponent(b.slug)).join('&')}`, { noRetry: true, fresh: true }); list = Array.isArray(r) ? r : r && r.markets; if (!Array.isArray(list)) throw new Error('no market list in the answer'); }
+  catch (e) { if (/-> 429/.test(e.message)) { GW_COOL = t + 20e3; throw e; } LIST_OFF = t + 5 * 60e3; need.forEach(b => undo(b.slug)); log('POLYUS results list not usable, asking one by one for 5 min:', String(e.message).slice(0, 80)); return 0; }
+  const by = new Map(list.map(m => [m && m.slug, m])); let done = 0;
+  for (const b of need) { const v = resultOf(by.get(b.slug)); if (v === 0 || v === 1) { SETL.set(b.slug, { v, at: t }); done++; } else if (v === undefined || t > b.c + 600e3) undo(b.slug); }
+  if (done) log('POLYUS results in one request:', done, 'of', need.length);
+  return done;
+}
 function create({ req: req0, log: log0 = () => {}, win = WIN, match = /up or down 15m/i, tag = '', name = '12½-minute, same rule as Kalshi', rule = null, extraOpen = () => 0, say = async () => {}, cfg = () => ({}), money = x => '$' + x.toFixed(2), env = process.env, now = () => Date.now(), blocked = () => null, hold = () => null, startFeed = false, feed = undefined, kref = null, know = null }) {
   const sign = signer(env.POLY_US_KEY_ID, env.POLY_US_SECRET);
   // v43.20: the same code also runs the 5-min markets (win 300) once a 5-min paper rule is proven — `rule()` then gives its entry seconds and
@@ -177,6 +199,7 @@ function create({ req: req0, log: log0 = () => {}, win = WIN, match = /up or dow
     // v43.30: a market that just drew a 429 goes to the back of the line. Live 12/23 6:25–9:48 PM the first bet's 429 started the 20 s pause every round,
     // so the same market was asked again and again while finished results behind it waited (up to 15 min). Same number of reads, only the order changes.
     const lim = x => { const c = SETL.get(x.slug); return (c && c.lim) || 0; }; due.sort((a, b) => lim(a) - lim(b));
+    try { await settleList(due, req, now, log); } catch (e) { err('results list', e); } // v43.43: one request for all; the loop below reads its answers
     const out = [];
     for (const pos of due) {
       try {
@@ -257,4 +280,4 @@ function secretShape(secretB64) { // length facts + whether a 64-byte secret's s
   return `secret ${sec.length} chars → ${raw.length} bytes; halves match: ${pubOk}`;
 }
 const feedBook = slug => FEED ? sane(FEED.book(slug)) : null, feedRaw = slug => FEED && FEED.healthy() ? FEED.book(slug) : null, feedWant = slugs => { if (FEED && slugs.length) FEED.want(slugs); };
-module.exports = { settlementOf, _resetSettle: () => { SETL.clear(); GW_COOL = 0; }, create, signer, keyProblem, secretShape, bookOf, fee, feedBook, feedRaw, feedWant, GW, feedState: () => FEED && FEED.state };
+module.exports = { settlementOf, settleList, resultOf, _resetSettle: () => { SETL.clear(); GW_COOL = 0; LIST_OFF = 0; }, create, signer, keyProblem, secretShape, bookOf, fee, feedBook, feedRaw, feedWant, GW, feedState: () => FEED && FEED.state };
