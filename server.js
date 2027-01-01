@@ -160,7 +160,7 @@ function saveSettings() { saveChain = saveChain.then(saveSettingsNow, saveSettin
 async function saveSettingsNow() {
   if (!OWNER || !S.settingsReady || S.standby) return; // never overwrite saved records with defaults, or from a copy that has been replaced
   const blob = {}; for (const x of Object.values(SETTINGS)) blob[x.key] = CFG[x.key]; blob.SERIES = CFG.SERIES; blob.manualLock = S.manualLock; blob.paused = S.paused; if (S.polyPaused) blob.PP = 1; blob.v = 47; if (S.manAll) blob.MANA = S.manAll; blob.OWNER = { id: BOOT.id, at: BOOT.at }; blob.REST = S.rest; blob.PAPERS = { r: S.paper.r, tot: S.paper.tot, pos: S.paper.pos, bids: S.paper.bids, since: S.paper.since, old: S.paper.old, late: lateBlob() }; blob.LANES = S.lanes; blob.CALFIT = S.cal; blob.SC = S.sc; blob.LED = S.led; blob.SETL = S.setlTs; blob.LRN = S.learn; blob.NPS = (S.pauseStories || []).slice(-30); blob.OT = OT.blob(); // stories already paused for survive restarts; weather/sports practice records
-  if (DB.on && DB.loaded) { const late = (blob.PAPERS && blob.PAPERS.late) || {}; dbQueue({ polyus: PMU.blob(), fade: FADE.blob(), sw: late.sw || null, otp: (blob.OT && blob.OT.p) || [], schist: (S.sc && S.sc.hist) || [], lrn: blob.LRN || null });
+  if (DB.on && DB.loaded) { const late = (blob.PAPERS && blob.PAPERS.late) || {}; dbQueue({ polyus: PMU.blob(), fade: FADE.blob(), sw: late.sw || null, otp: (blob.OT && blob.OT.p) || [], schist: (S.sc && S.sc.hist) || [], lrn: blob.LRN || null, band: BAND.blob() });
     if (dbHealthy()) { const l2 = { ...late }; delete l2.sw; blob.PAPERS = { ...blob.PAPERS, late: l2 }; if (blob.OT && blob.OT.p) blob.OT = OT.blob(false); if (blob.SC) blob.SC = { ...blob.SC, hist: [] }; delete blob.LRN; blob.DBX = 1; } } // that history lives in Neon (dbLoad fills it back)
   const J = () => JSON.stringify(blob, (k, v) => typeof v === 'number' && !Number.isInteger(v) ? Math.round(v * 1e4) / 1e4 : v); // 11/30: float noise (0.41818181818181815) filled the 4,096-char message (4,089 at 10:48 AM) — 4 decimals is plenty
   let text = '⚙️ BOT SETTINGS (do not unpin)\n' + J();
@@ -374,6 +374,7 @@ async function dbLoad() { // after the pinned settings: fill back the history th
     if (x && x.polyus && typeof x.polyus === 'object' && !handedPm && (PMU.state.all.n || PMU.state.p.length)) { PMU.merge(x.polyus); got.push(`Polymarket real record joined to the bets since the restart (${PMU.state.all.n} bets)`); }
     else if (x && x.polyus && typeof x.polyus === 'object' && !PMU.state.all.n && !PMU.state.p.length) { PMU.load(x.polyus); got.push(`Polymarket real record (${PMU.state.all.n} bets, ${PMU.state.p.length} open)`); }
     if (x && x.fade && !Object.keys(FADE.state.r).length && !FADE.state.p.length) { FADE.load(x.fade); got.push('underdog test'); }
+    if (x && x.band && BAND.merge(x.band)) got.push('160-hour price test');
     if (x && x.lrn && typeof x.lrn === 'object' && !(S.learn && Object.keys(S.learn).length)) { S.learn = x.lrn; got.push('research results'); }
     log('DB loaded', x ? `saved ${Math.round((Date.now() - (x.at || 0)) / 60e3)} min ago` : 'empty', got.join(', ') || '(nothing to fill)');
   } catch (e) { log('DB load failed', e.message, '— history stays in the pinned message; retrying in 5 min'); setTimeout(() => dbLoad().catch(() => {}), env.BOT_TEST === '1' ? 1000 : 5 * 60e3); }
@@ -1265,7 +1266,9 @@ async function kxNow(coin, close, up) { const m = KX15.get(coin + '|' + close); 
 // no scan for a minute = no answer, and the buy goes on as before).
 const polyHold = coin => { const ev = eventPause(); if (ev) return ev; const c = Date.now() - (S.lastCondAt || 0) < 60e3 && S.lastCond ? S.lastCond[coin + '-USD'] : null; return c && c.problems.length ? c.problems.join('; ') : null; };
 const polyBlocked = () => orderBlock() || (S.paused || S.polyPaused ? 'paused by you' : null);
-const PMU = polyus.create({ req, log, say: t => say(t), cfg: () => ownCfg(), money, blocked: polyBlocked, /* 12/26: /pause used to stop Kalshi only */ hold: polyHold, startFeed: true, kref: (coin, close, up) => { const k = (S.kxAt || {})[coin + '|' + close]; return k ? (up ? k.ya : k.na) : null; }, know: kxNow });
+const BAND = require('./band').create({ log: (...a) => log(...a) }); // v43.46: 160-hour price test, measuring only (band.js)
+const bandAdd = (...a) => BAND.add(...a);
+const PMU = polyus.create({ req, log, say: t => say(t), cfg: () => ownCfg(), money, blocked: polyBlocked, /* 12/26: /pause used to stop Kalshi only */ hold: polyHold, startFeed: true, kref: (coin, close, up) => { const k = (S.kxAt || {})[coin + '|' + close]; return k ? (up ? k.ya : k.na) : null; }, know: kxNow, onResult: (p, won, pl) => bandAdd('P', p.px, won, pl / Math.max(1, p.n), p.c) });
 const FADE = fade.create({ log, say: t => say(t), result: async t => String(((await kalshi('GET', `/markets/${t}`)).market || {}).result || '').toLowerCase() }); // v43.29: underdog test, paper only (fade.js)
 const USERS = users.create({ req, log, tg, say: (t, x) => say(t, x), cfg: () => CFG, money, cents, label, feeTotal, d, cnt, dbGet, dbPut, dbOpen, stored: () => DB.on, blocked: () => orderBlock(), secret: env.USERS_KEY || PEM || 'test-only', publicUrl: PUBLIC_URL, polyus, base: BASE, prefix: PREFIX, test: env.BOT_TEST === '1' }); // v43 (Brad 12/11 2:06 PM CT): other people use the bot with their own Telegram + Kalshi/Polymarket accounts; Brad stays the only admin // Polymarket US REAL money (Brad 12/11 10:01 AM CT, $35 funded): same rule; keys only in Render env
 const OT = other.create({ kalshi, req, log, say: t => say(t), sayP: t => sayP(t), feeTotal, money, cents, cfg: () => CFG, save: () => saveSettings().catch(() => {}), realBuy: otherLive, quote: m => withLiveQuote(m) });
@@ -1438,7 +1441,7 @@ async function lateGrade() {
       let m; try { m = (await kalshi('GET', `/markets/${o.t}`)).market || {}; } catch (e) { continue; }
       const res = String(m.result || '').toLowerCase(); if (res !== 'yes' && res !== 'no') continue; // real money: keep waiting for Kalshi's result
       const held = res === o.side ? 1 : 0, pnl = Math.round((held * (o.n - (o.sn || 0)) + (o.sp || 0) - o.cost) * 100) / 100, win = o.sn > 0 ? (pnl > 0 ? 1 : 0) : held; // sold early: the sale plus whatever was still held
-      LV.n += 1; LV.w += win; LV.sum = Math.round((LV.sum + pnl) * 100) / 100; LV.cost = Math.round((LV.cost + o.cost) * 100) / 100; LV.pos = LV.pos.filter(y => y !== o);
+      LV.n += 1; LV.w += win; LV.sum = Math.round((LV.sum + pnl) * 100) / 100; LV.cost = Math.round((LV.cost + o.cost) * 100) / 100; LV.pos = LV.pos.filter(y => y !== o); if (!(o.sn > 0)) bandAdd('K', o.px, win, pnl / Math.max(1, o.n), o.c);
       lines.push(`${win ? '✅' : '❌'} ${label(o.t).replace(/ ≥ \$[\d,.]+/, '')} ${o.side.toUpperCase()} @ ${cents(o.px)} ${pnl >= 0 ? '+' : '−'}${money(Math.abs(pnl))}`);
     }
     if (lines.length) { // Kalshi's own settlement message (🧾 RESULTS) already tells Brad each real win/loss: log only here
@@ -1879,6 +1882,7 @@ async function onUpdate(u) {
   if (env.BOT_TEST === '1' && t.startsWith('/_papertot ')) { const [, n, sum] = t.split(/\s+/).map(Number); S.paper.tot = { n, sum, w: Math.round(n * 0.9) }; return; } // tests: model-bid practice record
   if (env.BOT_TEST === '1' && t.startsWith('/_paperadd ')) { const [, tk0, side, px] = t.split(/\s+/), tk = tk0.toUpperCase(); S.paper.pos = (S.paper.pos || []).concat([{ t: tk, ev: tk.replace(/-[^-]+$/, ''), side, px: +px, c: Date.now() - 10 * 60e3, p: 0.5, kind: 'take' }]); return; }
   if (env.BOT_TEST === '1' && t === '/_lateblob') { await say(`LATEBLOB full:${!!lateBlob().sw} trimmed:${!!lateBlob(10, false).sw} last:${!!lateBlob(1, false).sw}`); return; }
+  if (env.BOT_TEST === '1' && t === '/_band') { await say(`BAND ${JSON.stringify(BAND.blob())}`); return; }
   if (env.BOT_TEST === '1' && t === '/_schist') { await say(`SCHIST ${(S.sc.hist || []).length}`); return; }
   if (env.BOT_TEST === '1' && t === '/_kxnow') { const o = []; for (const k of KX15.keys()) { const [c, x] = k.split('|'); if (Number(x) > Date.now()) try { o.push(`${k}=${await kxNow(c, Number(x), true)}/${await kxNow(c, Number(x), false)}`); } catch (e) { /* a settled test market */ } } return say('KXNOW ' + o.join(' ')); }
   if (env.BOT_TEST === '1' && t === '/_dbbad') { DB.badAt = Date.now() - 10 * 60e3; dbBad(new Error('database HTTP 402')); DB.badAt = Date.now() - 30 * 60e3; dbBad(new Error('database HTTP 402')); dbBad(new Error('database HTTP 402')); return; }

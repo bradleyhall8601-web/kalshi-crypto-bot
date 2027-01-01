@@ -1,0 +1,18 @@
+'use strict';
+const band = require('../band');
+let pass = 0, fail = 0; const ok = (c, m, x) => { if (c) { pass++; console.log('  ✅', m); } else { fail++; console.log('  ❌', m, x || ''); } };
+console.log('160-hour price test (measuring only)');
+const lg = [], A = band.create({ log: (...a) => lg.push(a.join(' ')) }), T = band.SINCE;
+ok(!A.add('K', 0.96, 1, 0.04, T - 1) && A.empty(), 'bets from windows before the start are left out');
+A.add('K', 0.96, 1, 0.04, T + 9e5); A.add('K', 0.966, 0, -0.97, T + 9e5); A.add('K', 0.97, 1, 0.03, T + 9e5); A.add('K', 0.987, 1, 0.013, T + 9e5);
+A.add('P', 0.95, 1, 0.047, T + 9e5); A.add('P', 0.99, 0, -0.991, T + 9e5);
+const b = A.blob();
+ok(b.K.lo.n === 2 && b.K.lo.w === 1 && Math.abs(b.K.lo.sum + 0.93) < 1e-9, 'Kalshi under 97¢: 1W·1L −0.93', JSON.stringify(b.K.lo));
+ok(b.K.hi.n === 2 && b.K.hi.w === 2 && Math.abs(b.K.hi.sum - 0.04) < 1e-9, '97¢ exactly counts as 97¢+', JSON.stringify(b.K.hi));
+ok(b.P.lo.n === 1 && b.P.hi.n === 1 && b.P.hi.w === 0, 'Polymarket kept apart from Kalshi', JSON.stringify(b.P));
+ok(/BAND K 0.966 LOST -0.97 \| Kalshi under 97¢ 1W·1L -0.93/.test(lg.join('\n')), 'each result logs the running totals', lg[1]);
+ok(!A.add('K', 0, 1, 0.1, T + 9e5) && !A.add('K', 0.98, 1, NaN, T + 9e5), 'a missing price or result is ignored');
+const B2 = band.create(); B2.add('K', 0.98, 1, 0.02, T + 18e5);
+ok(B2.merge(JSON.parse(JSON.stringify(b))) && B2.blob().K.hi.n === 3 && B2.blob().K.lo.n === 2 && B2.blob().P.hi.n === 1, 'after a restart the saved totals are added to the new ones', JSON.stringify(B2.blob()));
+ok(!band.create().merge({ since: 123, K: { hi: { n: 5, w: 5, sum: 1 } } }), 'a record from another test start is not mixed in');
+console.log(`\nRESULT: ${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

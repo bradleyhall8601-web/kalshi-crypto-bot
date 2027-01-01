@@ -81,7 +81,7 @@ async function settleList(bets, req, now, log = () => {}) { // bets: [{ slug, c 
   if (done) log('POLYUS results in one request:', done, 'of', need.length);
   return done;
 }
-function create({ req: req0, log: log0 = () => {}, win = WIN, match = /up or down 15m/i, tag = '', name = '12½-minute, same rule as Kalshi', rule = null, extraOpen = () => 0, say = async () => {}, cfg = () => ({}), money = x => '$' + x.toFixed(2), env = process.env, now = () => Date.now(), blocked = () => null, hold = () => null, startFeed = false, feed = undefined, kref = null, know = null }) {
+function create({ req: req0, log: log0 = () => {}, win = WIN, match = /up or down 15m/i, tag = '', name = '12½-minute, same rule as Kalshi', rule = null, extraOpen = () => 0, say = async () => {}, cfg = () => ({}), money = x => '$' + x.toFixed(2), env = process.env, now = () => Date.now(), blocked = () => null, hold = () => null, startFeed = false, feed = undefined, kref = null, know = null, onResult = null }) {
   const sign = signer(env.POLY_US_KEY_ID, env.POLY_US_SECRET);
   // v43.20: the same code also runs the 5-min markets (win 300) once a 5-min paper rule is proven — `rule()` then gives its entry seconds and
   // price band (inside the shared latemin/latemax), and returns null while nothing is proven (no real 5-min buys at all)
@@ -191,6 +191,7 @@ function create({ req: req0, log: log0 = () => {}, win = WIN, match = /up or dow
       let k = null; try { k = kref(pos.coin, pos.c, pos.up); } catch (e) { /* counted as unknown */ }
       const g = !(k > 0) ? 'un' : k >= 0.95 ? 'hi' : 'lo', R = (state.kx = state.kx || {})[g] = state.kx[g] || rec(); R.n++; if (won) R.w++; R.sum = r2(R.sum + pl); R.cost = r2(R.cost + pos.cost);
       log('KREF', pos.slug, won ? 'won' : 'LOST', 'paid', pos.px, 'Kalshi', k > 0 ? k : '?', '|', ['hi', 'lo', 'un'].filter(x => state.kx[x]).map(x => `${x === 'hi' ? 'Kalshi 95¢+' : x === 'lo' ? 'Kalshi under 95¢' : 'unknown'} ${state.kx[x].w}W·${state.kx[x].n - state.kx[x].w}L ${state.kx[x].sum}`).join(' · ')); }
+    if (onResult) try { onResult(pos, won, pl); } catch (e) { /* measuring only: never blocks a result */ }
     if (!state.day.stopped && state.day.start > 0 && -state.day.sum >= 0.5 * state.day.start) { state.day.stopped = true; say(`🛑 POLYMARKET day stop: down ${money(-state.day.sum)} today (50% of ${money(state.day.start)}). Real Polymarket buys resume at midnight CT.`); }
     return { ...pos, won, pl };
   }

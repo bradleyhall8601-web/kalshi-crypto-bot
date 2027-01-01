@@ -105,10 +105,11 @@ const ok = (c, n, x = '') => { if (c) { pass++; console.log('  ✅', n); } else 
     dry = 1; bbo429 = 9; bbo['cpc-btc-updown-15m-x'] = null; const W4u = W4t + 900; T = (W4u + 900 - 150) * 1000; win(W4u); const o7 = orders.length; await S2.tick();
     ok(orders.slice(o7).filter(o => /btc/.test(o.marketSlug)).length === 2, 'if the best bid/offer read fails, the book is read instead and the retry still goes out'); bbo429 = 0; dry = 0; delete bbo['cpc-btc-updown-15m-x']; }
   { // 12/27 KREF: what Kalshi asked for the same side, kept per result; measuring only
-    const K = {}, lg = [], Z = polyus.create({ req, env, cfg: () => C, now: () => T, log: (...a) => lg.push(a.join(' ')), feed: null, kref: (c, t, up) => K[`${c}|${t}|${up}`] });
+    const K = {}, lg = [], hits = [], Z = polyus.create({ req, env, cfg: () => C, now: () => T, log: (...a) => lg.push(a.join(' ')), feed: null, kref: (c, t, up) => K[`${c}|${t}|${up}`], onResult: (q, w, pl) => hits.push([q.px, w, pl]) });
     const WK = W4 + 900 * 500; win(WK); shortOk = true; dry = 0; cash = 100; for (const k of Object.keys(books)) delete books[k]; books['cpc-btc-updown-15m-x'] = { bids: [lv(0.96, 30)], offers: [lv(0.97, 30)] };
     T = (WK + 750) * 1000; const ok0 = orders.length; await Z.tick(); const p = Z.state.p[0]; ok(orders.length === ok0 + 1 && p, 'a Kalshi price reader never blocks or changes a bet');
     K[`BTC|${p.c}|true`] = 0.79; polyus._resetSettle(); settle[p.slug] = 0; T = p.c + 120e3; await Z.settle(); delete settle[p.slug]; polyus._resetSettle(); ok(Z.state.kx && Z.state.kx.lo.n === 1 && Z.state.kx.lo.w === 0 && lg.some(l => /KREF .*LOST paid 0.97 Kalshi 0.79/.test(l)), 'a loss Kalshi had at 79¢ is filed under "Kalshi under 95¢"', lg.slice(-3).join(' | '));
+    ok(hits.length === 1 && hits[0][0] === 0.97 && hits[0][1] === false && hits[0][2] < -0.9, 'v43.46: each settled real bet is passed on for the 160-hour price test', JSON.stringify(hits));
     const Z2 = polyus.create({ req, env, cfg: () => C, now: () => T, log: () => {}, feed: null }); Z2.load(JSON.parse(JSON.stringify(Z.blob()))); ok(Z2.state.kx.lo.n === 1, 'the comparison record survives a restart'); }
   { // v43.38: under the floor on Kalshi at the same moment = no buy; no answer or an error = buy as before
     const WQ = W4 + 900 * 700, lg = []; let K = 0.93, asked = []; shortOk = true; dry = 0; cash = 100; for (const k of Object.keys(books)) delete books[k];
